@@ -30,7 +30,7 @@ supabase.bucket=${SUPABASE_BUCKET:Pacientes}
 # En Render se leen directo como variables de entorno
 # (este application.properties esta gitignoreado y no viaja en el jar).
 # ==========================================
-app.web-base-url=${APP_WEB_BASE_URL:https://hydra-web.pages.dev}
+app.web-base-url=${APP_WEB_BASE_URL:https://hydra-web-completo.onrender.com}
 app.recetas.mail-from=${MAIL_FROM:no-reply@hydra.cl}
 spring.mail.host=${MAIL_HOST:}
 spring.mail.port=${MAIL_PORT:587}
