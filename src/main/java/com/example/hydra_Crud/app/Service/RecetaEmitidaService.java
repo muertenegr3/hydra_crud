@@ -2,6 +2,10 @@ package com.example.hydra_Crud.app.Service;
 
 import java.io.ByteArrayOutputStream;
 import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
@@ -82,6 +86,8 @@ public class RecetaEmitidaService {
     @Value("${supabase.s3.presign-minutes:60}") private long presignMinutes;
     @Value("${app.web-base-url:https://hydra-web-completo.onrender.com}") private String webBaseUrl;
     @Value("${app.recetas.mail-from:no-reply@hydra.cl}") private String mailFrom;
+    @Value("${app.recetas.mail-api-key:${MAIL_API_KEY:}}") private String mailApiKey;
+    @Value("${app.recetas.mail-api-url:${MAIL_API_URL:https://api.resend.com/emails}}") private String mailApiUrl;
     @Value("${spring.mail.host:}") private String mailHost;
     @Value("${spring.mail.port:587}") private int mailPort;
     @Value("${spring.mail.username:}") private String mailUser;
@@ -312,7 +318,7 @@ public class RecetaEmitidaService {
         if (APROBADO.equals(estado)) {
             dto.put("mensaje", emailEnviado
                     ? "Receta aprobada y QR enviado al correo del paciente."
-                    : "Receta aprobada. No se pudo enviar el correo (revise la configuracion SMTP).");
+                    : "Receta aprobada. No se pudo enviar el correo (revise la configuracion de correo).");
         } else {
             dto.put("mensaje", mensajeEstado(estado));
         }
@@ -549,6 +555,9 @@ public class RecetaEmitidaService {
             log.warn("Correo de paciente con formato invalido; no se envia el QR de la receta");
             return false;
         }
+        if (mailApiKey != null && !mailApiKey.isBlank()) {
+            return enviarCorreoApi(receta, correo, viewerUrl, qrPng);
+        }
         boolean hostOk = mailHost != null && !mailHost.isBlank();
         boolean userOk = mailUser != null && !mailUser.isBlank();
         boolean passOk = mailPassword != null && !mailPassword.isBlank();
@@ -567,26 +576,8 @@ public class RecetaEmitidaService {
             MimeMessageHelper helper = new MimeMessageHelper(message, true, "UTF-8");
             helper.setFrom(mailFrom);
             helper.setTo(correo);
-            boolean aprobada = APROBADO.equals(receta.getEstado());
-            String titulo = aprobada ? "Receta medica aprobada" : "Receta medica emitida";
-            String descripcion = aprobada
-                    ? "Su receta fue aprobada por el Autorizador. Ya puede verla en linea y revisar su estado con el siguiente enlace:"
-                    : "Su receta fue emitida y queda pendiente de autorizacion. Puede verla en linea con el siguiente enlace:";
-            helper.setSubject(aprobada ? "Hydra - Receta medica aprobada" : "Hydra - Receta medica emitida");
-            String html = """
-                <div style="font-family:Arial,sans-serif;color:#1e293b">
-                  <h2 style="color:#2563eb">%s</h2>
-                  <p>Hola <b>%s</b>,</p>
-                  <p>%s</p>
-                  <p><a href="%s" style="color:#2563eb">%s</a></p>
-                  <p><b>Estado actual:</b> %s</p>
-                  <p>Tambien puede escanear este codigo QR:</p>
-                  <p><img src="cid:qrHydra" alt="QR de la receta" style="width:220px;height:220px"></p>
-                  <p style="font-size:12px;color:#64748b">Si la receta es rechazada, el QR dejara de mostrar su contenido.</p>
-                </div>
-                """.formatted(titulo, receta.getPacienteNombre(), descripcion,
-                        viewerUrl, viewerUrl, estadoLegible(receta.getEstado()));
-            helper.setText(html, true);
+            helper.setSubject(asuntoCorreo(receta));
+            helper.setText(htmlCorreo(receta, viewerUrl), true);
             helper.addInline("qrHydra", new ByteArrayResource(qrPng), "image/png");
             sender.send(message);
             return true;
@@ -595,6 +586,81 @@ public class RecetaEmitidaService {
                     mailHost, mailPort, mailAuth, mailSsl, mailStarttls, e.getClass().getSimpleName(), e.getMessage());
             return false;
         }
+    }
+
+    private boolean enviarCorreoApi(RecetaEmitida receta, String correo, String viewerUrl, byte[] qrPng) {
+        try {
+            Map<String, Object> adjunto = new LinkedHashMap<>();
+            adjunto.put("filename", "receta-qr.png");
+            adjunto.put("content", Base64.getEncoder().encodeToString(qrPng));
+            adjunto.put("content_type", "image/png");
+            adjunto.put("content_id", "qrHydra");
+
+            Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("from", mailFrom);
+            payload.put("to", List.of(correo));
+            payload.put("subject", asuntoCorreo(receta));
+            payload.put("html", htmlCorreo(receta, viewerUrl));
+            payload.put("attachments", List.of(adjunto));
+
+            HttpClient client = HttpClient.newBuilder()
+                    .connectTimeout(Duration.ofSeconds(10))
+                    .build();
+            HttpRequest request = HttpRequest.newBuilder(URI.create(mailApiUrl))
+                    .timeout(Duration.ofSeconds(20))
+                    .header("Authorization", "Bearer " + mailApiKey.trim())
+                    .header("Content-Type", "application/json")
+                    .header("Accept", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString(
+                            objectMapper.writeValueAsString(payload), StandardCharsets.UTF_8))
+                    .build();
+            HttpResponse<String> response = client.send(
+                    request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            if (response.statusCode() >= 200 && response.statusCode() < 300) {
+                return true;
+            }
+            log.error("Error enviando correo de receta via API: url={} status={} respuesta={}",
+                    mailApiUrl, response.statusCode(), recortar(response.body()));
+            return false;
+        } catch (Exception e) {
+            log.error("Error enviando correo de receta via API: url={} errorType={} error={}",
+                    mailApiUrl, e.getClass().getSimpleName(), e.getMessage());
+            return false;
+        }
+    }
+
+    private String asuntoCorreo(RecetaEmitida receta) {
+        return APROBADO.equals(receta.getEstado())
+                ? "Hydra - Receta medica aprobada"
+                : "Hydra - Receta medica emitida";
+    }
+
+    private String htmlCorreo(RecetaEmitida receta, String viewerUrl) {
+        boolean aprobada = APROBADO.equals(receta.getEstado());
+        String titulo = aprobada ? "Receta medica aprobada" : "Receta medica emitida";
+        String descripcion = aprobada
+                ? "Su receta fue aprobada por el Autorizador. Ya puede verla en linea y revisar su estado con el siguiente enlace:"
+                : "Su receta fue emitida y queda pendiente de autorizacion. Puede verla en linea con el siguiente enlace:";
+        return """
+            <div style="font-family:Arial,sans-serif;color:#1e293b">
+              <h2 style="color:#2563eb">%s</h2>
+              <p>Hola <b>%s</b>,</p>
+              <p>%s</p>
+              <p><a href="%s" style="color:#2563eb">%s</a></p>
+              <p><b>Estado actual:</b> %s</p>
+              <p>Tambien puede escanear este codigo QR:</p>
+              <p><img src="cid:qrHydra" alt="QR de la receta" style="width:220px;height:220px"></p>
+              <p style="font-size:12px;color:#64748b">Si la receta es rechazada, el QR dejara de mostrar su contenido.</p>
+            </div>
+            """.formatted(titulo, receta.getPacienteNombre(), descripcion,
+                    viewerUrl, viewerUrl, estadoLegible(receta.getEstado()));
+    }
+
+    private String recortar(String texto) {
+        if (texto == null) {
+            return "";
+        }
+        return texto.length() > 500 ? texto.substring(0, 500) : texto;
     }
 
     // ── DTOs ─────────────────────────────────────────────────────────────

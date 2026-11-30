@@ -32,6 +32,8 @@ supabase.bucket=${SUPABASE_BUCKET:Pacientes}
 # ==========================================
 app.web-base-url=${APP_WEB_BASE_URL:https://hydra-web-completo.onrender.com}
 app.recetas.mail-from=${MAIL_FROM:no-reply@hydra.cl}
+app.recetas.mail-api-key=${MAIL_API_KEY:}
+app.recetas.mail-api-url=${MAIL_API_URL:https://api.resend.com/emails}
 spring.mail.host=${MAIL_HOST:${SMTP_HOST:}}
 spring.mail.port=${MAIL_PORT:587}
 spring.mail.username=${MAIL_USER:${MAIL_USERNAME:}}
