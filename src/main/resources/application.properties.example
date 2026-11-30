@@ -24,3 +24,17 @@ supabase.s3.region=${SUPABASE_S3_REGION:us-west-2}
 supabase.s3.access-key=${SUPABASE_S3_ACCESS_KEY}
 supabase.s3.secret-key=${SUPABASE_S3_SECRET_KEY}
 supabase.bucket=${SUPABASE_BUCKET:Pacientes}
+
+# ==========================================
+# RECETAS: VISOR WEB Y CORREO
+# En Render se leen directo como variables de entorno
+# (este application.properties esta gitignoreado y no viaja en el jar).
+# ==========================================
+app.web-base-url=${APP_WEB_BASE_URL:https://hydra-web.pages.dev}
+app.recetas.mail-from=${MAIL_FROM:no-reply@hydra.cl}
+spring.mail.host=${MAIL_HOST:}
+spring.mail.port=${MAIL_PORT:587}
+spring.mail.username=${MAIL_USER:}
+spring.mail.password=${MAIL_PASS:}
+spring.mail.properties.mail.smtp.auth=${MAIL_SMTP_AUTH:true}
+spring.mail.properties.mail.smtp.starttls.enable=${MAIL_STARTTLS:true}
