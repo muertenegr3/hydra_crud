@@ -9,7 +9,7 @@ public class HistorialBpm {
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
-    @Column(name = "id_historial_bpm")
+    @Column(name = "id")
     private Long idHistorialBpm;
 
     @Column(name = "run_p", length = 1000)
