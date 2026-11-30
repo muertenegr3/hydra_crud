@@ -79,8 +79,15 @@ public class RecetaEmitidaService {
     @Value("${supabase.s3.secret-key:}") private String s3SecretKey;
     @Value("${supabase.bucket:Pacientes}") private String bucket;
     @Value("${supabase.s3.presign-minutes:60}") private long presignMinutes;
-    @Value("${app.web-base-url:https://hydra-web.pages.dev}") private String webBaseUrl;
+    @Value("${app.web-base-url:https://hydra-web-completo.onrender.com}") private String webBaseUrl;
     @Value("${app.recetas.mail-from:no-reply@hydra.cl}") private String mailFrom;
+    @Value("${spring.mail.host:}") private String mailHost;
+    @Value("${spring.mail.port:587}") private int mailPort;
+    @Value("${spring.mail.username:}") private String mailUser;
+    @Value("${spring.mail.password:}") private String mailPassword;
+    @Value("${spring.mail.properties.mail.smtp.auth:true}") private boolean mailAuth;
+    @Value("${spring.mail.properties.mail.smtp.ssl.enable:false}") private boolean mailSsl;
+    @Value("${spring.mail.properties.mail.smtp.starttls.enable:true}") private boolean mailStarttls;
 
     public RecetaEmitidaService(RecetaEmitidaRepository repository,
                                 JdbcTemplate jdbcTemplate,
@@ -501,9 +508,17 @@ public class RecetaEmitidaService {
         if (email == null || email.isBlank()) {
             return false;
         }
+        boolean hostOk = mailHost != null && !mailHost.isBlank();
+        boolean userOk = mailUser != null && !mailUser.isBlank();
+        boolean passOk = mailPassword != null && !mailPassword.isBlank();
+        if (!hostOk || (mailAuth && (!userOk || !passOk))) {
+            log.warn("SMTP incompleto: hostConfigured={} port={} auth={} userConfigured={} passConfigured={} ssl={} starttls={}",
+                    hostOk, mailPort, mailAuth, userOk, passOk, mailSsl, mailStarttls);
+            return false;
+        }
         JavaMailSender sender = mailSenderProvider.getIfAvailable();
         if (sender == null) {
-            log.warn("JavaMailSender no configurado; no se envia el QR de la receta");
+            log.warn("JavaMailSender no configurado; no se envia el QR de la receta (host={} port={})", mailHost, mailPort);
             return false;
         }
         try {
@@ -529,7 +544,8 @@ public class RecetaEmitidaService {
             sender.send(message);
             return true;
         } catch (Exception e) {
-            log.error("Error enviando correo de receta: {}", e.getMessage());
+            log.error("Error enviando correo de receta: host={} port={} auth={} ssl={} starttls={} errorType={} error={}",
+                    mailHost, mailPort, mailAuth, mailSsl, mailStarttls, e.getClass().getSimpleName(), e.getMessage());
             return false;
         }
     }
