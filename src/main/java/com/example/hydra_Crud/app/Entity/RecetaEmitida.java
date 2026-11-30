@@ -44,6 +44,9 @@ public class RecetaEmitida {
     @Column(name = "medico_nombre", length = 255)
     private String medicoNombre;
 
+    @Column(name = "email_paciente", length = 255)
+    private String emailPaciente;
+
     @Column(name = "medicamentos", nullable = false, columnDefinition = "TEXT")
     private String medicamentos;
 
@@ -88,6 +91,9 @@ public class RecetaEmitida {
 
     public String getMedicoNombre() { return medicoNombre; }
     public void setMedicoNombre(String medicoNombre) { this.medicoNombre = medicoNombre; }
+
+    public String getEmailPaciente() { return emailPaciente; }
+    public void setEmailPaciente(String emailPaciente) { this.emailPaciente = emailPaciente; }
 
     public String getMedicamentos() { return medicamentos; }
     public void setMedicamentos(String medicamentos) { this.medicamentos = medicamentos; }

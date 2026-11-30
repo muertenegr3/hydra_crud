@@ -14,6 +14,15 @@ public class StockProtesis {
     @Column(name = "nombre", length = 100)
     private String nombre;
 
+    @Column(name = "descripcion", length = 500)
+    private String descripcion;
+
+    @Column(name = "imagen_key", length = 500)
+    private String imagenKey;
+
+    @Column(name = "activo")
+    private Boolean activo;
+
     @Column(name = "stock")
     private Integer stock;
 
@@ -33,6 +42,17 @@ public class StockProtesis {
     public void setNombre(String nombre) {
         this.nombre = nombre != null ? nombre.trim() : null;
     }
+
+    public String getDescripcion() { return descripcion; }
+    public void setDescripcion(String descripcion) {
+        this.descripcion = descripcion != null ? descripcion.trim() : null;
+    }
+
+    public String getImagenKey() { return imagenKey; }
+    public void setImagenKey(String imagenKey) { this.imagenKey = imagenKey; }
+
+    public Boolean getActivo() { return activo; }
+    public void setActivo(Boolean activo) { this.activo = activo; }
 
     public Integer getStock() { return stock; }
     public void setStock(Integer stock) { this.stock = stock; }

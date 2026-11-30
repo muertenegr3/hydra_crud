@@ -112,6 +112,7 @@ public class RecetaEmitidaService {
                     paciente_run_hash VARCHAR(64) NOT NULL,
                     paciente_nombre VARCHAR(255) NOT NULL,
                     medico_nombre VARCHAR(255),
+                    email_paciente VARCHAR(255),
                     medicamentos TEXT NOT NULL,
                     indicaciones TEXT,
                     estado VARCHAR(30) NOT NULL DEFAULT 'PENDIENTE',
@@ -127,6 +128,7 @@ public class RecetaEmitidaService {
             jdbcTemplate.execute("ALTER TABLE recetas_emitidas ADD COLUMN IF NOT EXISTS motivo_estado TEXT");
             jdbcTemplate.execute("ALTER TABLE recetas_emitidas ADD COLUMN IF NOT EXISTS pdf_key VARCHAR(500)");
             jdbcTemplate.execute("ALTER TABLE recetas_emitidas ADD COLUMN IF NOT EXISTS email_enviado BOOLEAN NOT NULL DEFAULT FALSE");
+            jdbcTemplate.execute("ALTER TABLE recetas_emitidas ADD COLUMN IF NOT EXISTS email_paciente VARCHAR(255)");
             jdbcTemplate.execute("ALTER TABLE recetas_emitidas ADD COLUMN IF NOT EXISTS actualizado_en TIMESTAMP");
             jdbcTemplate.execute("ALTER TABLE recetas_emitidas ADD COLUMN IF NOT EXISTS entregado_en TIMESTAMP");
             jdbcTemplate.execute("ALTER TABLE recetas_emitidas ADD COLUMN IF NOT EXISTS entregado_por VARCHAR(255)");
@@ -159,6 +161,7 @@ public class RecetaEmitidaService {
         receta.setPacienteRunHash(runHash);
         receta.setPacienteNombre(req.pacienteNombre.trim());
         receta.setMedicoNombre(req.medicoNombre == null ? null : req.medicoNombre.trim());
+        receta.setEmailPaciente(req.email == null ? null : req.email.trim());
         receta.setMedicamentos(medsJson);
         receta.setIndicaciones(req.indicaciones == null ? null : req.indicaciones.trim());
         receta.setEstado(PENDIENTE);
@@ -179,11 +182,7 @@ public class RecetaEmitidaService {
 
         RecetaEmitida guardada = repository.save(receta);
 
-        boolean emailEnviado = enviarCorreo(guardada, req.email, viewerUrl, qrPng);
-        if (emailEnviado) {
-            guardada.setEmailEnviado(true);
-            guardada = repository.save(guardada);
-        }
+        boolean emailEnviado = false;
 
         Map<String, Object> response = new LinkedHashMap<>();
         response.put("id", guardada.getId());
@@ -193,9 +192,7 @@ public class RecetaEmitidaService {
         response.put("pdfUrl", presignPdf(guardada.getPdfKey()));
         response.put("qrPngBase64", Base64.getEncoder().encodeToString(qrPng));
         response.put("emailEnviado", emailEnviado);
-        response.put("mensaje", emailEnviado
-                ? "Receta emitida y QR enviado al correo del paciente."
-                : "Receta emitida. No se pudo enviar el correo (revise la configuracion SMTP).");
+        response.put("mensaje", "Receta emitida. Queda pendiente de autorizaci\u00f3n; el QR se enviar\u00e1 al correo del paciente cuando sea aprobada.");
         return response;
     }
 
@@ -283,13 +280,18 @@ public class RecetaEmitidaService {
         receta.setEstado(estado);
         receta.setMotivoEstado(motivoLimpio);
         receta.setActualizadoEn(LocalDateTime.now());
-        receta.setEntregadoEn(LocalDateTime.now());
+        receta.setEntregadoEn(ENTREGADO.equals(estado) || ENTREGADO_INCOMPLETO.equals(estado)
+                ? LocalDateTime.now()
+                : null);
         receta.setEntregadoPor(autorizador == null ? null : autorizador.trim());
+
+        String viewerUrl = viewerUrl(receta.getToken());
+        byte[] qrPng = generarQr(viewerUrl);
 
         // Regeneramos el PDF para que el estado quede estampado en el documento.
         if (receta.getPdfKey() != null) {
             try {
-                byte[] pdf = generarPdf(receta, generarQr(viewerUrl(receta.getToken())));
+                byte[] pdf = generarPdf(receta, qrPng);
                 subirPdf(receta.getPdfKey(), pdf);
             } catch (Exception e) {
                 log.warn("No se pudo regenerar el PDF de la receta {}: {}", receta.getToken(), e.getMessage());
@@ -297,8 +299,24 @@ public class RecetaEmitidaService {
         }
 
         RecetaEmitida guardada = repository.save(receta);
+        boolean emailEnviado = false;
+        if (APROBADO.equals(estado)) {
+            emailEnviado = enviarCorreo(guardada, guardada.getEmailPaciente(), viewerUrl, qrPng);
+            if (emailEnviado) {
+                guardada.setEmailEnviado(true);
+                guardada = repository.save(guardada);
+            }
+        }
+
         Map<String, Object> dto = toDto(guardada, true);
-        dto.put("mensaje", mensajeEstado(estado));
+        if (APROBADO.equals(estado)) {
+            dto.put("mensaje", emailEnviado
+                    ? "Receta aprobada y QR enviado al correo del paciente."
+                    : "Receta aprobada. No se pudo enviar el correo (revise la configuracion SMTP).");
+        } else {
+            dto.put("mensaje", mensajeEstado(estado));
+        }
+        dto.put("emailEnviado", emailEnviado || guardada.isEmailEnviado());
         return dto;
     }
 
@@ -462,7 +480,7 @@ public class RecetaEmitidaService {
             case ENTREGADO -> "ENTREGADO";
             case ENTREGADO_INCOMPLETO -> "ENTREGADO INCOMPLETO";
             case RECHAZADO -> "RECHAZADO";
-            default -> "PENDIENTE DE ENTREGA";
+            default -> "PENDIENTE DE AUTORIZACI\u00d3N";
         };
     }
 
@@ -549,19 +567,25 @@ public class RecetaEmitidaService {
             MimeMessageHelper helper = new MimeMessageHelper(message, true, "UTF-8");
             helper.setFrom(mailFrom);
             helper.setTo(correo);
-            helper.setSubject("Hydra - Receta medica emitida");
+            boolean aprobada = APROBADO.equals(receta.getEstado());
+            String titulo = aprobada ? "Receta medica aprobada" : "Receta medica emitida";
+            String descripcion = aprobada
+                    ? "Su receta fue aprobada por el Autorizador. Ya puede verla en linea y revisar su estado con el siguiente enlace:"
+                    : "Su receta fue emitida y queda pendiente de autorizacion. Puede verla en linea con el siguiente enlace:";
+            helper.setSubject(aprobada ? "Hydra - Receta medica aprobada" : "Hydra - Receta medica emitida");
             String html = """
                 <div style="font-family:Arial,sans-serif;color:#1e293b">
-                  <h2 style="color:#2563eb">Receta medica emitida</h2>
+                  <h2 style="color:#2563eb">%s</h2>
                   <p>Hola <b>%s</b>,</p>
-                  <p>Su receta fue emitida correctamente. Puede verla en linea y revisar su estado con el siguiente enlace:</p>
+                  <p>%s</p>
                   <p><a href="%s" style="color:#2563eb">%s</a></p>
                   <p><b>Estado actual:</b> %s</p>
                   <p>Tambien puede escanear este codigo QR:</p>
                   <p><img src="cid:qrHydra" alt="QR de la receta" style="width:220px;height:220px"></p>
                   <p style="font-size:12px;color:#64748b">Si la receta es rechazada, el QR dejara de mostrar su contenido.</p>
                 </div>
-                """.formatted(receta.getPacienteNombre(), viewerUrl, viewerUrl, estadoLegible(receta.getEstado()));
+                """.formatted(titulo, receta.getPacienteNombre(), descripcion,
+                        viewerUrl, viewerUrl, estadoLegible(receta.getEstado()));
             helper.setText(html, true);
             helper.addInline("qrHydra", new ByteArrayResource(qrPng), "image/png");
             sender.send(message);
