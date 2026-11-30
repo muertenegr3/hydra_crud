@@ -15,7 +15,7 @@ public class EmpleadosRol {
     private Integer rolIdRol;
 
     @Id
-    @Column(name = "empleados_run", length = 12)
+    @Column(name = "empleados_run", length = 1000)
     private String empleadosRun;
 
     public Integer getRolIdRol() { return rolIdRol; }

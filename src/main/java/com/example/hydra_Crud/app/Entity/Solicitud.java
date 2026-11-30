@@ -14,10 +14,10 @@ public class Solicitud {
     @Column(name = "descripcion", length = 100)
     private String descripcion;
 
-    @Column(name = "empleados_run", length = 12)
+    @Column(name = "empleados_run", length = 1000)
     private String empleadosRun;
 
-    @Column(name = "paciente_run_p", length = 12)
+    @Column(name = "paciente_run_p", length = 1000)
     private String pacienteRunP;
 
     @Column(name = "clinica_id_clinica")
@@ -26,8 +26,14 @@ public class Solicitud {
     @Column(name = "empleados_rol_rol_id_rol")
     private Integer empleadosRolRolIdRol;
 
-    @Column(name = "empleados_rol_empleados_run", length = 12)
+    @Column(name = "empleados_rol_empleados_run", length = 1000)
     private String empleadosRolEmpleadosRun;
+
+    @Column(name = "empleados_run2", length = 1000)
+    private String empleadosRun2;
+
+    @Column(name = "stock_protesis_id_item")
+    private Integer stockProtesisIdItem;
 
     public Integer getIdSolicitud() { return idSolicitud; }
     public void setIdSolicitud(Integer idSolicitud) { this.idSolicitud = idSolicitud; }
@@ -61,5 +67,15 @@ public class Solicitud {
     public void setEmpleadosRolEmpleadosRun(String empleadosRolEmpleadosRun) {
         this.empleadosRolEmpleadosRun = empleadosRolEmpleadosRun != null
             ? empleadosRolEmpleadosRun.toLowerCase().trim() : null;
+    }
+
+    public String getEmpleadosRun2() { return empleadosRun2; }
+    public void setEmpleadosRun2(String empleadosRun2) {
+        this.empleadosRun2 = empleadosRun2 != null ? empleadosRun2.toLowerCase().trim() : null;
+    }
+
+    public Integer getStockProtesisIdItem() { return stockProtesisIdItem; }
+    public void setStockProtesisIdItem(Integer stockProtesisIdItem) {
+        this.stockProtesisIdItem = stockProtesisIdItem;
     }
 }

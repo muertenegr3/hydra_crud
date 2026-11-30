@@ -1,0 +1,558 @@
+package com.example.hydra_Crud.app.Service;
+
+import java.io.ByteArrayOutputStream;
+import java.net.URI;
+import java.time.Duration;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.UUID;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.io.ByteArrayResource;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.mail.javamail.JavaMailSender;
+import org.springframework.mail.javamail.MimeMessageHelper;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import com.example.hydra_Crud.app.Entity.RecetaEmitida;
+import com.example.hydra_Crud.app.Repository.RecetaEmitidaRepository;
+import com.example.hydra_Crud.app.Utils.HashUtils;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.google.zxing.BarcodeFormat;
+import com.google.zxing.client.j2se.MatrixToImageWriter;
+import com.google.zxing.common.BitMatrix;
+import com.google.zxing.qrcode.QRCodeWriter;
+import com.lowagie.text.Document;
+import com.lowagie.text.Element;
+import com.lowagie.text.Font;
+import com.lowagie.text.FontFactory;
+import com.lowagie.text.Image;
+import com.lowagie.text.PageSize;
+import com.lowagie.text.Paragraph;
+import com.lowagie.text.Phrase;
+import com.lowagie.text.pdf.PdfPCell;
+import com.lowagie.text.pdf.PdfPTable;
+import com.lowagie.text.pdf.PdfWriter;
+
+import jakarta.annotation.PostConstruct;
+import jakarta.mail.internet.MimeMessage;
+import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
+import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
+import software.amazon.awssdk.core.sync.RequestBody;
+import software.amazon.awssdk.regions.Region;
+import software.amazon.awssdk.services.s3.S3Client;
+import software.amazon.awssdk.services.s3.S3Configuration;
+import software.amazon.awssdk.services.s3.model.GetObjectRequest;
+import software.amazon.awssdk.services.s3.model.PutObjectRequest;
+import software.amazon.awssdk.services.s3.presigner.S3Presigner;
+import software.amazon.awssdk.services.s3.presigner.model.GetObjectPresignRequest;
+
+@Service
+public class RecetaEmitidaService {
+
+    private static final Logger log = LoggerFactory.getLogger(RecetaEmitidaService.class);
+    private static final ObjectMapper objectMapper = new ObjectMapper();
+
+    public static final String PENDIENTE = "PENDIENTE";
+    public static final String ENTREGADO = "ENTREGADO";
+    public static final String ENTREGADO_INCOMPLETO = "ENTREGADO_INCOMPLETO";
+    public static final String RECHAZADO = "RECHAZADO";
+
+    private final RecetaEmitidaRepository repository;
+    private final JdbcTemplate jdbcTemplate;
+    private final ObjectProvider<JavaMailSender> mailSenderProvider;
+
+    @Value("${supabase.s3.endpoint:}") private String s3Endpoint;
+    @Value("${supabase.s3.region:us-west-2}") private String s3Region;
+    @Value("${supabase.s3.access-key:}") private String s3AccessKey;
+    @Value("${supabase.s3.secret-key:}") private String s3SecretKey;
+    @Value("${supabase.bucket:Pacientes}") private String bucket;
+    @Value("${supabase.s3.presign-minutes:60}") private long presignMinutes;
+    @Value("${app.web-base-url:https://hydra-web.pages.dev}") private String webBaseUrl;
+    @Value("${app.recetas.mail-from:no-reply@hydra.cl}") private String mailFrom;
+
+    public RecetaEmitidaService(RecetaEmitidaRepository repository,
+                                JdbcTemplate jdbcTemplate,
+                                ObjectProvider<JavaMailSender> mailSenderProvider) {
+        this.repository = repository;
+        this.jdbcTemplate = jdbcTemplate;
+        this.mailSenderProvider = mailSenderProvider;
+    }
+
+    /**
+     * Crea la tabla si no existe. Se usa una tabla nueva para no tocar la
+     * estructura historica de "recetas" (que sigue expuesta por el CRUD).
+     */
+    @PostConstruct
+    public void inicializarEsquema() {
+        try {
+            jdbcTemplate.execute("""
+                CREATE TABLE IF NOT EXISTS recetas_emitidas (
+                    id BIGSERIAL PRIMARY KEY,
+                    token VARCHAR(64) NOT NULL UNIQUE,
+                    paciente_run_hash VARCHAR(64) NOT NULL,
+                    paciente_nombre VARCHAR(255) NOT NULL,
+                    medico_nombre VARCHAR(255),
+                    medicamentos TEXT NOT NULL,
+                    indicaciones TEXT,
+                    estado VARCHAR(30) NOT NULL DEFAULT 'PENDIENTE',
+                    motivo_estado TEXT,
+                    pdf_key VARCHAR(500),
+                    email_enviado BOOLEAN NOT NULL DEFAULT FALSE,
+                    creado_en TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    actualizado_en TIMESTAMP,
+                    entregado_en TIMESTAMP,
+                    entregado_por VARCHAR(255)
+                )
+                """);
+            jdbcTemplate.execute("ALTER TABLE recetas_emitidas ADD COLUMN IF NOT EXISTS motivo_estado TEXT");
+            jdbcTemplate.execute("ALTER TABLE recetas_emitidas ADD COLUMN IF NOT EXISTS pdf_key VARCHAR(500)");
+            jdbcTemplate.execute("ALTER TABLE recetas_emitidas ADD COLUMN IF NOT EXISTS email_enviado BOOLEAN NOT NULL DEFAULT FALSE");
+            jdbcTemplate.execute("ALTER TABLE recetas_emitidas ADD COLUMN IF NOT EXISTS actualizado_en TIMESTAMP");
+            jdbcTemplate.execute("ALTER TABLE recetas_emitidas ADD COLUMN IF NOT EXISTS entregado_en TIMESTAMP");
+            jdbcTemplate.execute("ALTER TABLE recetas_emitidas ADD COLUMN IF NOT EXISTS entregado_por VARCHAR(255)");
+            jdbcTemplate.execute("CREATE INDEX IF NOT EXISTS idx_recetas_emitidas_hash ON recetas_emitidas(paciente_run_hash)");
+            jdbcTemplate.execute("CREATE INDEX IF NOT EXISTS idx_recetas_emitidas_estado ON recetas_emitidas(estado)");
+            log.info("Esquema de recetas_emitidas listo");
+        } catch (Exception e) {
+            log.error("No se pudo inicializar el esquema de recetas_emitidas: {}", e.getMessage());
+        }
+    }
+
+    @Transactional
+    public Map<String, Object> emitir(EmitirRequest req) throws Exception {
+        if (req == null || req.run == null || req.run.isBlank()) {
+            throw new IllegalArgumentException("Falta el RUN del paciente");
+        }
+        if (req.medicamentos == null || req.medicamentos.isEmpty()) {
+            throw new IllegalArgumentException("La receta debe incluir al menos un medicamento");
+        }
+        if (req.pacienteNombre == null || req.pacienteNombre.isBlank()) {
+            throw new IllegalArgumentException("Falta el nombre del paciente");
+        }
+
+        String token = UUID.randomUUID().toString().replace("-", "");
+        String runHash = HashUtils.HASHEO(req.run);
+        String medsJson = objectMapper.writeValueAsString(req.medicamentos);
+
+        RecetaEmitida receta = new RecetaEmitida();
+        receta.setToken(token);
+        receta.setPacienteRunHash(runHash);
+        receta.setPacienteNombre(req.pacienteNombre.trim());
+        receta.setMedicoNombre(req.medicoNombre == null ? null : req.medicoNombre.trim());
+        receta.setMedicamentos(medsJson);
+        receta.setIndicaciones(req.indicaciones == null ? null : req.indicaciones.trim());
+        receta.setEstado(PENDIENTE);
+        receta.setEmailEnviado(false);
+        receta.setCreadoEn(LocalDateTime.now());
+
+        String viewerUrl = viewerUrl(token);
+        byte[] qrPng = generarQr(viewerUrl);
+        receta.setPdfKey("pacientes/" + runHash + "/recetas/" + token + ".pdf");
+
+        // PDF inicial (PENDIENTE). Si S3 no esta configurado, la receta queda
+        // igualmente registrada y el visor web funciona con los datos de la BD.
+        byte[] pdf = generarPdf(receta, qrPng);
+        boolean pdfSubido = subirPdf(receta.getPdfKey(), pdf);
+        if (!pdfSubido) {
+            receta.setPdfKey(null);
+        }
+
+        RecetaEmitida guardada = repository.save(receta);
+
+        boolean emailEnviado = enviarCorreo(guardada, req.email, viewerUrl, qrPng);
+        if (emailEnviado) {
+            guardada.setEmailEnviado(true);
+            guardada = repository.save(guardada);
+        }
+
+        Map<String, Object> response = new LinkedHashMap<>();
+        response.put("id", guardada.getId());
+        response.put("token", guardada.getToken());
+        response.put("estado", guardada.getEstado());
+        response.put("viewerUrl", viewerUrl);
+        response.put("pdfUrl", presignPdf(guardada.getPdfKey()));
+        response.put("qrPngBase64", Base64.getEncoder().encodeToString(qrPng));
+        response.put("emailEnviado", emailEnviado);
+        response.put("mensaje", emailEnviado
+                ? "Receta emitida y QR enviado al correo del paciente."
+                : "Receta emitida. No se pudo enviar el correo (revise la configuracion SMTP).");
+        return response;
+    }
+
+    @Transactional(readOnly = true)
+    public List<Map<String, Object>> listar(String run, String estado) {
+        List<RecetaEmitida> recetas;
+        if (run != null && !run.isBlank()) {
+            recetas = repository.findByPacienteRunHashOrderByCreadoEnDesc(HashUtils.HASHEO(run));
+        } else if (estado != null && !estado.isBlank()) {
+            recetas = repository.findByEstadoOrderByCreadoEnAsc(estado.toUpperCase(Locale.ROOT));
+        } else {
+            recetas = repository.findAllByOrderByCreadoEnDesc();
+        }
+        List<Map<String, Object>> salida = new ArrayList<>();
+        for (RecetaEmitida r : recetas) {
+            if (estado != null && !estado.isBlank() && run != null && !run.isBlank()
+                    && !estado.equalsIgnoreCase(r.getEstado())) {
+                continue;
+            }
+            salida.add(toDto(r, true));
+        }
+        return salida;
+    }
+
+    /**
+     * Vista publica mediante el token del QR.
+     * Si la receta fue rechazada no se entregan medicamentos ni PDF: el QR
+     * queda bloqueado y solo se informa el estado.
+     */
+    @Transactional(readOnly = true)
+    public Map<String, Object> obtenerPorToken(String token) {
+        RecetaEmitida receta = repository.findByToken(token)
+                .orElseThrow(() -> new IllegalArgumentException("Receta no encontrada"));
+
+        if (RECHAZADO.equals(receta.getEstado())) {
+            Map<String, Object> bloqueada = new LinkedHashMap<>();
+            bloqueada.put("bloqueada", true);
+            bloqueada.put("estado", receta.getEstado());
+            bloqueada.put("motivo", receta.getMotivoEstado());
+            bloqueada.put("mensaje", "Esta receta fue rechazada. El QR se encuentra bloqueado.");
+            return bloqueada;
+        }
+
+        Map<String, Object> dto = toDto(receta, true);
+        dto.put("bloqueada", false);
+        return dto;
+    }
+
+    @Transactional
+    public Map<String, Object> cambiarEstado(Long id, String nuevoEstado, String motivo, String autorizador) throws Exception {
+        RecetaEmitida receta = repository.findById(id)
+                .orElseThrow(() -> new IllegalArgumentException("Receta no encontrada"));
+
+        if (!PENDIENTE.equals(receta.getEstado())) {
+            throw new IllegalStateException("La receta ya tiene estado " + receta.getEstado());
+        }
+
+        String estado = nuevoEstado == null ? "" : nuevoEstado.trim().toUpperCase(Locale.ROOT);
+        if (!ENTREGADO.equals(estado) && !ENTREGADO_INCOMPLETO.equals(estado) && !RECHAZADO.equals(estado)) {
+            throw new IllegalArgumentException("Estado invalido. Use ENTREGADO, ENTREGADO_INCOMPLETO o RECHAZADO");
+        }
+
+        String motivoLimpio = motivo == null ? null : motivo.trim();
+        if (ENTREGADO_INCOMPLETO.equals(estado) && (motivoLimpio == null || motivoLimpio.isBlank())) {
+            throw new IllegalArgumentException("Debe indicar el motivo de la entrega incompleta");
+        }
+        if (RECHAZADO.equals(estado) && (motivoLimpio == null || motivoLimpio.isBlank())) {
+            motivoLimpio = "Receta rechazada por el autorizador";
+        }
+
+        receta.setEstado(estado);
+        receta.setMotivoEstado(motivoLimpio);
+        receta.setActualizadoEn(LocalDateTime.now());
+        receta.setEntregadoEn(LocalDateTime.now());
+        receta.setEntregadoPor(autorizador == null ? null : autorizador.trim());
+
+        // Regeneramos el PDF para que el estado quede estampado en el documento.
+        if (receta.getPdfKey() != null) {
+            try {
+                byte[] pdf = generarPdf(receta, generarQr(viewerUrl(receta.getToken())));
+                subirPdf(receta.getPdfKey(), pdf);
+            } catch (Exception e) {
+                log.warn("No se pudo regenerar el PDF de la receta {}: {}", receta.getToken(), e.getMessage());
+            }
+        }
+
+        RecetaEmitida guardada = repository.save(receta);
+        Map<String, Object> dto = toDto(guardada, true);
+        dto.put("mensaje", mensajeEstado(estado));
+        return dto;
+    }
+
+    private String mensajeEstado(String estado) {
+        return switch (estado) {
+            case ENTREGADO -> "Receta marcada como entregada.";
+            case ENTREGADO_INCOMPLETO -> "Receta marcada como entregada incompleta.";
+            case RECHAZADO -> "Receta rechazada. Su QR quedo bloqueado.";
+            default -> "Estado actualizado.";
+        };
+    }
+
+    private Map<String, Object> toDto(RecetaEmitida r, boolean incluirPdf) {
+        Map<String, Object> dto = new LinkedHashMap<>();
+        dto.put("id", r.getId());
+        dto.put("token", r.getToken());
+        dto.put("pacienteNombre", r.getPacienteNombre());
+        dto.put("medicoNombre", r.getMedicoNombre());
+        dto.put("medicamentos", parseMedicamentos(r.getMedicamentos()));
+        dto.put("indicaciones", r.getIndicaciones());
+        dto.put("estado", r.getEstado());
+        dto.put("motivo", r.getMotivoEstado());
+        dto.put("creadoEn", r.getCreadoEn());
+        dto.put("entregadoEn", r.getEntregadoEn());
+        dto.put("entregadoPor", r.getEntregadoPor());
+        dto.put("emailEnviado", r.isEmailEnviado());
+        dto.put("viewerUrl", viewerUrl(r.getToken()));
+        dto.put("pdfUrl", incluirPdf && !RECHAZADO.equals(r.getEstado())
+                ? presignPdf(r.getPdfKey())
+                : null);
+        return dto;
+    }
+
+    private List<Map<String, String>> parseMedicamentos(String json) {
+        if (json == null || json.isBlank()) {
+            return List.of();
+        }
+        try {
+            List<Map<String, String>> meds = objectMapper.readValue(json, new TypeReference<>() {});
+            return meds == null ? List.of() : meds;
+        } catch (Exception e) {
+            log.warn("No se pudo parsear medicamentos: {}", e.getMessage());
+            return List.of();
+        }
+    }
+
+    private String viewerUrl(String token) {
+        String base = webBaseUrl == null ? "" : webBaseUrl.trim();
+        if (base.endsWith("/")) {
+            base = base.substring(0, base.length() - 1);
+        }
+        return base + "/receta/?token=" + token;
+    }
+
+    private byte[] generarQr(String contenido) throws Exception {
+        QRCodeWriter writer = new QRCodeWriter();
+        BitMatrix matrix = writer.encode(contenido, BarcodeFormat.QR_CODE, 360, 360);
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        MatrixToImageWriter.writeToStream(matrix, "PNG", out);
+        return out.toByteArray();
+    }
+
+    private byte[] generarPdf(RecetaEmitida receta, byte[] qrPng) throws Exception {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        Document document = new Document(PageSize.LETTER, 45, 45, 45, 45);
+        PdfWriter.getInstance(document, out);
+        document.open();
+
+        Font titulo = FontFactory.getFont(FontFactory.HELVETICA_BOLD, 20);
+        Font subtitulo = FontFactory.getFont(FontFactory.HELVETICA_BOLD, 12);
+        Font normal = FontFactory.getFont(FontFactory.HELVETICA, 10);
+        Font pequena = FontFactory.getFont(FontFactory.HELVETICA, 8);
+
+        Paragraph marca = new Paragraph("HYDRA", titulo);
+        marca.setAlignment(Element.ALIGN_CENTER);
+        document.add(marca);
+
+        Paragraph plataforma = new Paragraph("Plataforma de Telemetria Clinica", pequena);
+        plataforma.setAlignment(Element.ALIGN_CENTER);
+        document.add(plataforma);
+
+        Paragraph tituloReceta = new Paragraph("RECETA MEDICA", subtitulo);
+        tituloReceta.setSpacingBefore(18);
+        tituloReceta.setSpacingAfter(14);
+        document.add(tituloReceta);
+
+        DateTimeFormatter fmt = DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm");
+        PdfPTable datos = new PdfPTable(2);
+        datos.setWidthPercentage(100);
+        datos.setWidths(new float[]{1, 2});
+        addCell(datos, "Paciente", true, normal);
+        addCell(datos, receta.getPacienteNombre(), false, normal);
+        addCell(datos, "Fecha de emision", true, normal);
+        addCell(datos, receta.getCreadoEn() == null ? "" : receta.getCreadoEn().format(fmt), false, normal);
+        addCell(datos, "Medico", true, normal);
+        addCell(datos, receta.getMedicoNombre() == null ? "No informado" : receta.getMedicoNombre(), false, normal);
+        addCell(datos, "Estado", true, normal);
+        addCell(datos, estadoLegible(receta.getEstado()), false, normal);
+        document.add(datos);
+
+        Paragraph medsTitulo = new Paragraph("Medicamentos", subtitulo);
+        medsTitulo.setSpacingBefore(20);
+        medsTitulo.setSpacingAfter(8);
+        document.add(medsTitulo);
+
+        PdfPTable tabla = new PdfPTable(2);
+        tabla.setWidthPercentage(100);
+        tabla.setWidths(new float[]{2, 2});
+        addCell(tabla, "Medicamento / Compuesto", true, normal);
+        addCell(tabla, "Frecuencia y dosis", true, normal);
+        for (Map<String, String> med : parseMedicamentos(receta.getMedicamentos())) {
+            addCell(tabla, med.getOrDefault("medicamento", ""), false, normal);
+            addCell(tabla, med.getOrDefault("dosis", ""), false, normal);
+        }
+        document.add(tabla);
+
+        if (receta.getIndicaciones() != null && !receta.getIndicaciones().isBlank()) {
+            Paragraph indicaciones = new Paragraph("Indicaciones: " + receta.getIndicaciones(), normal);
+            indicaciones.setSpacingBefore(18);
+            document.add(indicaciones);
+        }
+
+        if (receta.getMotivoEstado() != null && !receta.getMotivoEstado().isBlank()) {
+            Paragraph motivo = new Paragraph("Observacion: " + receta.getMotivoEstado(), normal);
+            motivo.setSpacingBefore(12);
+            document.add(motivo);
+        }
+
+        if (RECHAZADO.equals(receta.getEstado())) {
+            Paragraph bloqueo = new Paragraph("RECETA RECHAZADA - QR BLOQUEADO", subtitulo);
+            bloqueo.setSpacingBefore(18);
+            document.add(bloqueo);
+        }
+
+        Image qr = Image.getInstance(qrPng);
+        qr.scaleToFit(120, 120);
+        qr.setAlignment(Element.ALIGN_CENTER);
+        document.add(qr);
+
+        Paragraph pie = new Paragraph("Escanee el QR para consultar el estado de esta receta en la web.", pequena);
+        pie.setAlignment(Element.ALIGN_CENTER);
+        document.add(pie);
+
+        document.close();
+        return out.toByteArray();
+    }
+
+    private void addCell(PdfPTable table, String texto, boolean cabecera, Font font) {
+        PdfPCell cell = new PdfPCell(new Phrase(texto == null ? "" : texto, font));
+        cell.setPadding(6);
+        if (cabecera) {
+            cell.setBackgroundColor(new java.awt.Color(238, 242, 249));
+        }
+        table.addCell(cell);
+    }
+
+    private String estadoLegible(String estado) {
+        return switch (estado) {
+            case ENTREGADO -> "ENTREGADO";
+            case ENTREGADO_INCOMPLETO -> "ENTREGADO INCOMPLETO";
+            case RECHAZADO -> "RECHAZADO";
+            default -> "PENDIENTE DE ENTREGA";
+        };
+    }
+
+    private boolean subirPdf(String key, byte[] contenido) {
+        if (key == null || s3Endpoint == null || s3Endpoint.isBlank()
+                || s3AccessKey == null || s3AccessKey.isBlank()) {
+            log.warn("S3 no configurado; la receta se guarda solo en la base de datos");
+            return false;
+        }
+        try (S3Client s3 = S3Client.builder()
+                .endpointOverride(URI.create(s3Endpoint))
+                .region(Region.of(s3Region))
+                .credentialsProvider(StaticCredentialsProvider.create(
+                        AwsBasicCredentials.create(s3AccessKey, s3SecretKey)))
+                .forcePathStyle(true)
+                .build()) {
+            s3.putObject(PutObjectRequest.builder()
+                    .bucket(bucket)
+                    .key(key)
+                    .contentType("application/pdf")
+                    .build(), RequestBody.fromBytes(contenido));
+            return true;
+        } catch (Exception e) {
+            log.error("Error subiendo PDF de receta a S3: {}", e.getMessage());
+            return false;
+        }
+    }
+
+    private String presignPdf(String key) {
+        if (key == null || key.isBlank() || s3Endpoint == null || s3Endpoint.isBlank()) {
+            return null;
+        }
+        try {
+            try (S3Presigner presigner = S3Presigner.builder()
+                    .endpointOverride(URI.create(s3Endpoint))
+                    .region(Region.of(s3Region))
+                    .credentialsProvider(StaticCredentialsProvider.create(
+                            AwsBasicCredentials.create(s3AccessKey, s3SecretKey)))
+                    .serviceConfiguration(S3Configuration.builder()
+                            .pathStyleAccessEnabled(true)
+                            .build())
+                    .build()) {
+                GetObjectRequest get = GetObjectRequest.builder()
+                        .bucket(bucket)
+                        .key(key)
+                        .responseContentDisposition("inline; filename=\"receta.pdf\"")
+                        .build();
+                return presigner.presignGetObject(GetObjectPresignRequest.builder()
+                        .signatureDuration(Duration.ofMinutes(presignMinutes))
+                        .getObjectRequest(get)
+                        .build()).url().toString();
+            }
+        } catch (Exception e) {
+            log.error("Error firmando URL del PDF de receta: {}", e.getMessage());
+            return null;
+        }
+    }
+
+    private boolean enviarCorreo(RecetaEmitida receta, String email, String viewerUrl, byte[] qrPng) {
+        if (email == null || email.isBlank()) {
+            return false;
+        }
+        JavaMailSender sender = mailSenderProvider.getIfAvailable();
+        if (sender == null) {
+            log.warn("JavaMailSender no configurado; no se envia el QR de la receta");
+            return false;
+        }
+        try {
+            MimeMessage message = sender.createMimeMessage();
+            MimeMessageHelper helper = new MimeMessageHelper(message, true, "UTF-8");
+            helper.setFrom(mailFrom);
+            helper.setTo(email.trim());
+            helper.setSubject("Hydra - Receta medica emitida");
+            String html = """
+                <div style="font-family:Arial,sans-serif;color:#1e293b">
+                  <h2 style="color:#2563eb">Receta medica emitida</h2>
+                  <p>Hola <b>%s</b>,</p>
+                  <p>Su receta fue emitida correctamente. Puede verla en linea y revisar su estado con el siguiente enlace:</p>
+                  <p><a href="%s" style="color:#2563eb">%s</a></p>
+                  <p><b>Estado actual:</b> %s</p>
+                  <p>Tambien puede escanear este codigo QR:</p>
+                  <p><img src="cid:qrHydra" alt="QR de la receta" style="width:220px;height:220px"></p>
+                  <p style="font-size:12px;color:#64748b">Si la receta es rechazada, el QR dejara de mostrar su contenido.</p>
+                </div>
+                """.formatted(receta.getPacienteNombre(), viewerUrl, viewerUrl, estadoLegible(receta.getEstado()));
+            helper.setText(html, true);
+            helper.addInline("qrHydra", new ByteArrayResource(qrPng), "image/png");
+            sender.send(message);
+            return true;
+        } catch (Exception e) {
+            log.error("Error enviando correo de receta: {}", e.getMessage());
+            return false;
+        }
+    }
+
+    // ── DTOs ─────────────────────────────────────────────────────────────
+
+    public static class EmitirRequest {
+        public String run;
+        public String pacienteNombre;
+        public String email;
+        public String medicoNombre;
+        public List<Medicamento> medicamentos;
+        public String indicaciones;
+    }
+
+    public static class Medicamento {
+        public String medicamento;
+        public String dosis;
+    }
+
+    public static class CambiarEstadoRequest {
+        public String estado;
+        public String motivo;
+        public String autorizador;
+    }
+}
