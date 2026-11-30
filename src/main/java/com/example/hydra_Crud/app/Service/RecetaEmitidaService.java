@@ -505,7 +505,13 @@ public class RecetaEmitidaService {
     }
 
     private boolean enviarCorreo(RecetaEmitida receta, String email, String viewerUrl, byte[] qrPng) {
-        if (email == null || email.isBlank()) {
+        String correo = email == null ? "" : email.trim();
+        if (correo.isEmpty()) {
+            log.warn("Correo de paciente ausente; no se envia el QR de la receta");
+            return false;
+        }
+        if (!correo.matches("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$")) {
+            log.warn("Correo de paciente con formato invalido; no se envia el QR de la receta");
             return false;
         }
         boolean hostOk = mailHost != null && !mailHost.isBlank();
@@ -525,7 +531,7 @@ public class RecetaEmitidaService {
             MimeMessage message = sender.createMimeMessage();
             MimeMessageHelper helper = new MimeMessageHelper(message, true, "UTF-8");
             helper.setFrom(mailFrom);
-            helper.setTo(email.trim());
+            helper.setTo(correo);
             helper.setSubject("Hydra - Receta medica emitida");
             String html = """
                 <div style="font-family:Arial,sans-serif;color:#1e293b">
