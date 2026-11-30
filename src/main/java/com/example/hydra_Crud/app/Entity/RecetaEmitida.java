@@ -18,6 +18,7 @@ import jakarta.persistence.Table;
  *
  * Estados:
  *  - PENDIENTE
+ *  - APROBADO
  *  - ENTREGADO
  *  - ENTREGADO_INCOMPLETO (motivo_estado obligatorio)
  *  - RECHAZADO (bloquea la visualizacion del QR)

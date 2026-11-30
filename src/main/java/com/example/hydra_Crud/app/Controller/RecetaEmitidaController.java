@@ -68,10 +68,10 @@ public class RecetaEmitidaController {
     }
 
     /**
-     * Cambia el estado de una receta pendiente.
-     * Body: { "estado": "ENTREGADO|ENTREGADO_INCOMPLETO|RECHAZADO",
-     *         "motivo": "obligatorio para entrega incompleta",
-     *         "autorizador": "nombre de quien entrega/rechaza" }
+     * Cambia el estado de una receta pendiente o aprobada.
+     * Body: { "estado": "APROBADO|ENTREGADO|ENTREGADO_INCOMPLETO|RECHAZADO",
+     *         "motivo": "obligatorio para entrega incompleta y rechazo",
+     *         "autorizador": "nombre de quien aprueba, entrega o rechaza" }
      */
     @PatchMapping("/{id}/estado")
     public ResponseEntity<?> cambiarEstado(@PathVariable Long id,

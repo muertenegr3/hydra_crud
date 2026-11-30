@@ -65,6 +65,7 @@ public class RecetaEmitidaService {
     private static final ObjectMapper objectMapper = new ObjectMapper();
 
     public static final String PENDIENTE = "PENDIENTE";
+    public static final String APROBADO = "APROBADO";
     public static final String ENTREGADO = "ENTREGADO";
     public static final String ENTREGADO_INCOMPLETO = "ENTREGADO_INCOMPLETO";
     public static final String RECHAZADO = "RECHAZADO";
@@ -248,13 +249,24 @@ public class RecetaEmitidaService {
         RecetaEmitida receta = repository.findById(id)
                 .orElseThrow(() -> new IllegalArgumentException("Receta no encontrada"));
 
-        if (!PENDIENTE.equals(receta.getEstado())) {
-            throw new IllegalStateException("La receta ya tiene estado " + receta.getEstado());
+        String estadoActual = receta.getEstado();
+        if (!PENDIENTE.equals(estadoActual) && !APROBADO.equals(estadoActual)) {
+            throw new IllegalStateException("La receta ya tiene estado " + estadoActual);
         }
 
         String estado = nuevoEstado == null ? "" : nuevoEstado.trim().toUpperCase(Locale.ROOT);
-        if (!ENTREGADO.equals(estado) && !ENTREGADO_INCOMPLETO.equals(estado) && !RECHAZADO.equals(estado)) {
-            throw new IllegalArgumentException("Estado invalido. Use ENTREGADO, ENTREGADO_INCOMPLETO o RECHAZADO");
+        if (!APROBADO.equals(estado) && !ENTREGADO.equals(estado)
+                && !ENTREGADO_INCOMPLETO.equals(estado) && !RECHAZADO.equals(estado)) {
+            throw new IllegalArgumentException("Estado invalido. Use APROBADO, ENTREGADO, ENTREGADO_INCOMPLETO o RECHAZADO");
+        }
+
+        boolean transicionValida =
+                (PENDIENTE.equals(estadoActual) && (APROBADO.equals(estado) || ENTREGADO.equals(estado)
+                        || ENTREGADO_INCOMPLETO.equals(estado) || RECHAZADO.equals(estado)))
+                || (APROBADO.equals(estadoActual) && (ENTREGADO.equals(estado)
+                        || ENTREGADO_INCOMPLETO.equals(estado) || RECHAZADO.equals(estado)));
+        if (!transicionValida) {
+            throw new IllegalStateException("Transicion no permitida: " + estadoActual + " -> " + estado);
         }
 
         String motivoLimpio = motivo == null ? null : motivo.trim();
@@ -262,7 +274,10 @@ public class RecetaEmitidaService {
             throw new IllegalArgumentException("Debe indicar el motivo de la entrega incompleta");
         }
         if (RECHAZADO.equals(estado) && (motivoLimpio == null || motivoLimpio.isBlank())) {
-            motivoLimpio = "Receta rechazada por el autorizador";
+            throw new IllegalArgumentException("Debe indicar el motivo del rechazo");
+        }
+        if (APROBADO.equals(estado) || ENTREGADO.equals(estado)) {
+            motivoLimpio = null;
         }
 
         receta.setEstado(estado);
@@ -289,6 +304,7 @@ public class RecetaEmitidaService {
 
     private String mensajeEstado(String estado) {
         return switch (estado) {
+            case APROBADO -> "Receta aprobada por el autorizador.";
             case ENTREGADO -> "Receta marcada como entregada.";
             case ENTREGADO_INCOMPLETO -> "Receta marcada como entregada incompleta.";
             case RECHAZADO -> "Receta rechazada. Su QR quedo bloqueado.";
@@ -442,6 +458,7 @@ public class RecetaEmitidaService {
 
     private String estadoLegible(String estado) {
         return switch (estado) {
+            case APROBADO -> "APROBADO";
             case ENTREGADO -> "ENTREGADO";
             case ENTREGADO_INCOMPLETO -> "ENTREGADO INCOMPLETO";
             case RECHAZADO -> "RECHAZADO";
