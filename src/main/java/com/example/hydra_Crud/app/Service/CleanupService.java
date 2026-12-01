@@ -42,7 +42,7 @@ public class CleanupService {
     @Value("${supabase.s3.secret-key:}") private String secretKey;
     @Value("${supabase.bucket:Pacientes}") private String bucket;
     // Temporalmente deshabilitado por defecto mientras se completa el backfill a datos.json.
-    // Reactivar explícitamente con HYDRA_LIMPIEZA_ENABLED=true cuando el histórico esté verificado.
+    // Reactivar expl?citamente con HYDRA_LIMPIEZA_ENABLED=true cuando el hist?rico est? verificado.
     @Value("${hydra.limpieza.enabled:false}") private boolean enabled;
     @Value("${hydra.limpieza.dias-retencion:30}") private int diasRetencion;
     @Value("${hydra.limpieza.dry-run:false}") private boolean dryRun;
@@ -63,37 +63,58 @@ public class CleanupService {
     @Scheduled(cron = "0 0 23 * * *")
     public void ejecutarLimpiezaDiaria() {
         if (!enabled) {
-            log.info("Limpieza de historiales deshabilitada por configuración; se omite.");
+            log.info("Limpieza de historiales deshabilitada por configuraci?n; se omite.");
             return;
         }
-
-        log.info("=== Iniciando limpieza diaria de historiales ===");
-        LocalDateTime fechaCorte = LocalDateTime.now().minusDays(Math.max(1, diasRetencion));
-        String fechaArchivo = LocalDateTime.now().format(DateTimeFormatter.ISO_LOCAL_DATE);
-
-        try {
-            archivarBpm(fechaCorte, fechaArchivo);
-        } catch (Exception e) {
-            log.error("Error archivando BPM: {}", e.getMessage(), e);
-        }
-
-        try {
-            archivarGeolocalizacion(fechaCorte, fechaArchivo);
-        } catch (Exception e) {
-            log.error("Error archivando geolocalizacion: {}", e.getMessage(), e);
-        }
-
-        log.info("=== Limpieza diaria completada ===");
+        ejecutarLimpieza(Math.max(1, diasRetencion), dryRun);
     }
 
-    private void archivarBpm(LocalDateTime fechaCorte, String fechaArchivo) {
-        List<HistorialBpm> registros = historialBpmRepo.findByFechaBefore(fechaCorte);
-        if (registros.isEmpty()) {
-            log.info("No hay registros BPM anteriores a {}", fechaCorte);
-            return;
+    public Map<String, Object> ejecutarManual(Integer diasRetencionParam, Boolean dryRunParam) {
+        int dias = diasRetencionParam != null ? Math.max(1, diasRetencionParam) : Math.max(1, diasRetencion);
+        boolean dry = dryRunParam != null ? dryRunParam : this.dryRun;
+        return ejecutarLimpieza(dias, dry);
+    }
+
+    public Map<String, Object> ejecutarLimpieza(int dias, boolean dry) {
+        log.info("=== Iniciando limpieza de historiales dias={} dryRun={} ===", dias, dry);
+        LocalDateTime fechaCorte = LocalDateTime.now().minusDays(dias);
+        String fechaArchivo = LocalDateTime.now().format(DateTimeFormatter.ISO_LOCAL_DATE);
+        Map<String, Object> res = new LinkedHashMap<>();
+        res.put("diasRetencion", dias);
+        res.put("dryRun", dry);
+        res.put("fechaCorte", fechaCorte.toString());
+        res.put("fechaArchivo", fechaArchivo);
+
+        try {
+            res.put("bpm", archivarBpm(fechaCorte, fechaArchivo, dry));
+        } catch (Exception e) {
+            log.error("Error archivando BPM: {}", e.getMessage(), e);
+            res.put("bpmError", e.getMessage());
         }
 
-        log.info("Encontrados {} registros BPM para archivar (dryRun={})", registros.size(), dryRun);
+        try {
+            res.put("geo", archivarGeolocalizacion(fechaCorte, fechaArchivo, dry));
+        } catch (Exception e) {
+            log.error("Error archivando geolocalizacion: {}", e.getMessage(), e);
+            res.put("geoError", e.getMessage());
+        }
+
+        log.info("=== Limpieza de historiales completada ===");
+        return res;
+    }
+
+    private Map<String, Object> archivarBpm(LocalDateTime fechaCorte, String fechaArchivo, boolean dry) {
+        List<HistorialBpm> registros = historialBpmRepo.findByFechaBefore(fechaCorte);
+        Map<String, Object> r = new LinkedHashMap<>();
+        r.put("encontrados", registros.size());
+        if (registros.isEmpty()) {
+            log.info("No hay registros BPM anteriores a {}", fechaCorte);
+            r.put("archivados", 0);
+            r.put("eliminados", 0);
+            return r;
+        }
+
+        log.info("Encontrados {} registros BPM para archivar (dryRun={})", registros.size(), dry);
         Map<String, List<HistorialBpm>> porPaciente = agruparBpmPorPaciente(registros);
 
         List<Long> idsArchivados = new ArrayList<>();
@@ -121,8 +142,9 @@ public class CleanupService {
                 }
 
                 byte[] payload = mapper.writeValueAsBytes(root);
-                if (dryRun) {
-                    log.info("DRY-RUN BPM: se archivaría {} ({} registros)", path, datos.size());
+                if (dry) {
+                    log.info("DRY-RUN BPM: se archivar?a {} ({} registros)", path, datos.size());
+                    datos.forEach(h -> { if (h.getIdHistorialBpm() != null) idsArchivados.add(h.getIdHistorialBpm()); });
                     continue;
                 }
 
@@ -133,39 +155,45 @@ public class CleanupService {
                 verificarObjeto(s3, path);
 
                 for (HistorialBpm h : datos) {
-                    if (h.getIdHistorialBpm() != null) {
-                        idsArchivados.add(h.getIdHistorialBpm());
-                    }
+                    if (h.getIdHistorialBpm() != null) idsArchivados.add(h.getIdHistorialBpm());
                 }
                 log.info("BPM archivado y verificado: {} ({} registros)", path, datos.size());
             }
         } catch (Exception e) {
             log.error("Error archivando BPM en S3, se conservan los registros: {}", e.getMessage(), e);
-            return;
+            throw new RuntimeException("Error archivando BPM en S3: " + e.getMessage(), e);
         }
 
-        if (dryRun) {
+        r.put("archivados", idsArchivados.size());
+        r.put("gruposPacientes", porPaciente.size());
+        if (dry) {
             log.info("DRY-RUN BPM: no se eliminan registros");
-            return;
+            r.put("eliminados", 0);
+            return r;
         }
-
         if (idsArchivados.isEmpty()) {
             log.warn("No se eliminaron registros BPM: no hubo IDs archivados verificados");
-            return;
+            r.put("eliminados", 0);
+            return r;
         }
-
         historialBpmRepo.deleteAllByIdInBatch(idsArchivados);
         log.info("Registros BPM antiguos eliminados de la base de datos: {}", idsArchivados.size());
+        r.put("eliminados", idsArchivados.size());
+        return r;
     }
 
-    private void archivarGeolocalizacion(LocalDateTime fechaCorte, String fechaArchivo) {
+    private Map<String, Object> archivarGeolocalizacion(LocalDateTime fechaCorte, String fechaArchivo, boolean dry) {
         List<HistorialGeolocalizacion> registros = historialGeoRepo.findByFechaBefore(fechaCorte);
+        Map<String, Object> r = new LinkedHashMap<>();
+        r.put("encontrados", registros.size());
         if (registros.isEmpty()) {
             log.info("No hay registros geolocalizacion anteriores a {}", fechaCorte);
-            return;
+            r.put("archivados", 0);
+            r.put("eliminados", 0);
+            return r;
         }
 
-        log.info("Encontrados {} registros geolocalizacion para archivar (dryRun={})", registros.size(), dryRun);
+        log.info("Encontrados {} registros geolocalizacion para archivar (dryRun={})", registros.size(), dry);
         Map<String, List<HistorialGeolocalizacion>> porPaciente = agruparGeoPorPaciente(registros);
 
         List<Long> idsArchivados = new ArrayList<>();
@@ -194,8 +222,9 @@ public class CleanupService {
                 }
 
                 byte[] payload = mapper.writeValueAsBytes(root);
-                if (dryRun) {
-                    log.info("DRY-RUN GEO: se archivaría {} ({} registros)", path, datos.size());
+                if (dry) {
+                    log.info("DRY-RUN GEO: se archivar?a {} ({} registros)", path, datos.size());
+                    datos.forEach(h -> { if (h.getId() != null) idsArchivados.add(h.getId()); });
                     continue;
                 }
 
@@ -206,38 +235,38 @@ public class CleanupService {
                 verificarObjeto(s3, path);
 
                 for (HistorialGeolocalizacion h : datos) {
-                    if (h.getId() != null) {
-                        idsArchivados.add(h.getId());
-                    }
+                    if (h.getId() != null) idsArchivados.add(h.getId());
                 }
                 log.info("Geo archivado y verificado: {} ({} registros)", path, datos.size());
             }
         } catch (Exception e) {
             log.error("Error archivando geolocalizacion en S3, se conservan los registros: {}", e.getMessage(), e);
-            return;
+            throw new RuntimeException("Error archivando geolocalizacion en S3: " + e.getMessage(), e);
         }
 
-        if (dryRun) {
+        r.put("archivados", idsArchivados.size());
+        r.put("gruposPacientes", porPaciente.size());
+        if (dry) {
             log.info("DRY-RUN GEO: no se eliminan registros");
-            return;
+            r.put("eliminados", 0);
+            return r;
         }
-
         if (idsArchivados.isEmpty()) {
             log.warn("No se eliminaron registros geolocalizacion: no hubo IDs archivados verificados");
-            return;
+            r.put("eliminados", 0);
+            return r;
         }
-
         historialGeoRepo.deleteAllByIdInBatch(idsArchivados);
         log.info("Registros geolocalizacion antiguos eliminados de la base de datos: {}", idsArchivados.size());
+        r.put("eliminados", idsArchivados.size());
+        return r;
     }
 
     private Map<String, List<HistorialBpm>> agruparBpmPorPaciente(List<HistorialBpm> registros) {
         Map<String, List<HistorialBpm>> porPaciente = new LinkedHashMap<>();
         for (HistorialBpm registro : registros) {
             String runP = registro.getRunP();
-            if (runP == null || runP.isBlank()) {
-                runP = "sin-run";
-            }
+            if (runP == null || runP.isBlank()) runP = "sin-run";
             porPaciente.computeIfAbsent(runP, k -> new ArrayList<>()).add(registro);
         }
         return porPaciente;
@@ -247,9 +276,7 @@ public class CleanupService {
         Map<String, List<HistorialGeolocalizacion>> porPaciente = new LinkedHashMap<>();
         for (HistorialGeolocalizacion registro : registros) {
             String runP = registro.getRunP();
-            if (runP == null || runP.isBlank()) {
-                runP = "sin-run";
-            }
+            if (runP == null || runP.isBlank()) runP = "sin-run";
             porPaciente.computeIfAbsent(runP, k -> new ArrayList<>()).add(registro);
         }
         return porPaciente;

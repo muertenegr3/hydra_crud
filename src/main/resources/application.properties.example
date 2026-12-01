@@ -30,6 +30,7 @@ supabase.bucket=${SUPABASE_BUCKET:Pacientes}
 hydra.limpieza.enabled=${HYDRA_LIMPIEZA_ENABLED:false}
 hydra.limpieza.dias-retencion=${HYDRA_LIMPIEZA_DIAS_RETENCION:30}
 hydra.limpieza.dry-run=${HYDRA_LIMPIEZA_DRY_RUN:false}
+hydra.limpieza.token=${HYDRA_LIMPIEZA_TOKEN:}
 
 # ==========================================
 # RECETAS: VISOR WEB Y CORREO
