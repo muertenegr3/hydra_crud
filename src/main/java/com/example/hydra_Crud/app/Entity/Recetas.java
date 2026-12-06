@@ -26,7 +26,7 @@ public class Recetas {
     @Column(name = "id_autorizador")
     private Integer idAutorizador;
 
-    @Column(name = "empleados_farmacia_run_ef", length = 12)
+    @Column(name = "empleados_farmacia_run_ef", length = 255)
     private String empleadosFarmaciaRunEf;
 
     @Column(name = "clinica_id_clinica")

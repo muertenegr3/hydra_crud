@@ -7,22 +7,22 @@ import jakarta.persistence.*;
 public class EmpleadosFarmacia {
 
     @Id
-    @Column(name = "run_ef", length = 12)
+    @Column(name = "run_ef", length = 255)
     private String runEf;
 
-    @Column(name = "nombre", length = 20)
+    @Column(name = "nombre", length = 100)
     private String nombre;
 
-    @Column(name = "apellido_materno", length = 20)
+    @Column(name = "apellido_materno", length = 100)
     private String apellidoMaterno;
 
-    @Column(name = "apellido_paterno", length = 20)
+    @Column(name = "apellido_paterno", length = 100)
     private String apellidoPaterno;
 
-    @Column(name = "correo", length = 50)
+    @Column(name = "correo", length = 255)
     private String correo;
 
-    @Column(name = "password", length = 50)
+    @Column(name = "password", length = 255)
     private String password;
 
     @Column(name = "farmacias_id_farmacias")

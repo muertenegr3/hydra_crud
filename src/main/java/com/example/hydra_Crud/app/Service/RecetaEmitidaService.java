@@ -2,6 +2,7 @@ package com.example.hydra_Crud.app.Service;
 
 import java.io.ByteArrayOutputStream;
 import java.net.URI;
+import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
@@ -15,6 +16,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Properties;
 import java.util.UUID;
 
 import org.slf4j.Logger;
@@ -50,6 +52,7 @@ import com.lowagie.text.pdf.PdfPTable;
 import com.lowagie.text.pdf.PdfWriter;
 
 import jakarta.annotation.PostConstruct;
+import jakarta.mail.Session;
 import jakarta.mail.internet.MimeMessage;
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
@@ -86,8 +89,14 @@ public class RecetaEmitidaService {
     @Value("${supabase.s3.presign-minutes:60}") private long presignMinutes;
     @Value("${app.web-base-url:https://hydra-web-completo.onrender.com}") private String webBaseUrl;
     @Value("${app.recetas.mail-from:no-reply@hydra.cl}") private String mailFrom;
+    @Value("${app.recetas.mail-provider:auto}") private String mailProvider;
     @Value("${app.recetas.mail-api-key:${MAIL_API_KEY:}}") private String mailApiKey;
     @Value("${app.recetas.mail-api-url:${MAIL_API_URL:https://api.resend.com/emails}}") private String mailApiUrl;
+    @Value("${app.recetas.gmail-client-id:}") private String gmailClientId;
+    @Value("${app.recetas.gmail-client-secret:}") private String gmailClientSecret;
+    @Value("${app.recetas.gmail-refresh-token:}") private String gmailRefreshToken;
+    @Value("${app.recetas.gmail-token-url:https://oauth2.googleapis.com/token}") private String gmailTokenUrl;
+    @Value("${app.recetas.gmail-api-url:https://gmail.googleapis.com/gmail/v1/users/me/messages/send}") private String gmailApiUrl;
     @Value("${spring.mail.host:}") private String mailHost;
     @Value("${spring.mail.port:587}") private int mailPort;
     @Value("${spring.mail.username:}") private String mailUser;
@@ -555,8 +564,24 @@ public class RecetaEmitidaService {
             log.warn("Correo de paciente con formato invalido; no se envia el QR de la receta");
             return false;
         }
-        if (mailApiKey != null && !mailApiKey.isBlank()) {
+        String proveedor = mailProvider == null ? "auto" : mailProvider.trim().toLowerCase(Locale.ROOT);
+        if ("gmail".equals(proveedor) || ("auto".equals(proveedor) && gmailConfigurado())) {
+            if (!gmailConfigurado()) {
+                log.warn("Gmail API seleccionada pero faltan GMAIL_CLIENT_ID, GMAIL_CLIENT_SECRET o GMAIL_REFRESH_TOKEN");
+                return false;
+            }
+            return enviarCorreoGmailApi(receta, correo, viewerUrl, qrPng);
+        }
+        if ("resend".equals(proveedor) || ("auto".equals(proveedor) && mailApiKey != null && !mailApiKey.isBlank())) {
+            if (mailApiKey == null || mailApiKey.isBlank()) {
+                log.warn("Resend seleccionado pero falta MAIL_API_KEY");
+                return false;
+            }
             return enviarCorreoApi(receta, correo, viewerUrl, qrPng);
+        }
+        if (!"auto".equals(proveedor) && !"smtp".equals(proveedor)) {
+            log.warn("Proveedor de correo no soportado: {}", proveedor);
+            return false;
         }
         boolean hostOk = mailHost != null && !mailHost.isBlank();
         boolean userOk = mailUser != null && !mailUser.isBlank();
@@ -586,6 +611,86 @@ public class RecetaEmitidaService {
                     mailHost, mailPort, mailAuth, mailSsl, mailStarttls, e.getClass().getSimpleName(), e.getMessage());
             return false;
         }
+    }
+
+    private boolean gmailConfigurado() {
+        return gmailClientId != null && !gmailClientId.isBlank()
+                && gmailClientSecret != null && !gmailClientSecret.isBlank()
+                && gmailRefreshToken != null && !gmailRefreshToken.isBlank();
+    }
+
+    private boolean enviarCorreoGmailApi(RecetaEmitida receta, String correo, String viewerUrl, byte[] qrPng) {
+        try {
+            String accessToken = obtenerTokenGmail();
+            byte[] raw = construirMensajeMime(receta, correo, viewerUrl, qrPng);
+            String encoded = Base64.getUrlEncoder().withoutPadding().encodeToString(raw);
+            Map<String, Object> payload = Map.of("raw", encoded);
+
+            HttpClient client = HttpClient.newBuilder()
+                    .connectTimeout(Duration.ofSeconds(10))
+                    .build();
+            HttpRequest request = HttpRequest.newBuilder(URI.create(gmailApiUrl))
+                    .timeout(Duration.ofSeconds(30))
+                    .header("Authorization", "Bearer " + accessToken)
+                    .header("Content-Type", "application/json")
+                    .header("Accept", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString(
+                            objectMapper.writeValueAsString(payload), StandardCharsets.UTF_8))
+                    .build();
+            HttpResponse<String> response = client.send(
+                    request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            if (response.statusCode() >= 200 && response.statusCode() < 300) {
+                return true;
+            }
+            log.error("Error enviando correo de receta via Gmail API: status={} respuesta={}",
+                    response.statusCode(), recortar(response.body()));
+            return false;
+        } catch (Exception e) {
+            log.error("Error enviando correo de receta via Gmail API: errorType={} error={}",
+                    e.getClass().getSimpleName(), e.getMessage());
+            return false;
+        }
+    }
+
+    private String obtenerTokenGmail() throws Exception {
+        String body = "client_id=" + URLEncoder.encode(gmailClientId, StandardCharsets.UTF_8)
+                + "&client_secret=" + URLEncoder.encode(gmailClientSecret, StandardCharsets.UTF_8)
+                + "&refresh_token=" + URLEncoder.encode(gmailRefreshToken, StandardCharsets.UTF_8)
+                + "&grant_type=refresh_token";
+
+        HttpClient client = HttpClient.newBuilder()
+                .connectTimeout(Duration.ofSeconds(10))
+                .build();
+        HttpRequest request = HttpRequest.newBuilder(URI.create(gmailTokenUrl))
+                .timeout(Duration.ofSeconds(20))
+                .header("Content-Type", "application/x-www-form-urlencoded")
+                .header("Accept", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8))
+                .build();
+        HttpResponse<String> response = client.send(
+                request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+        if (response.statusCode() < 200 || response.statusCode() >= 300) {
+            throw new IllegalStateException("Gmail token HTTP " + response.statusCode() + ": " + recortar(response.body()));
+        }
+        Map<String, Object> data = objectMapper.readValue(response.body(), new TypeReference<>() {});
+        Object token = data.get("access_token");
+        if (token == null || String.valueOf(token).isBlank()) {
+            throw new IllegalStateException("Gmail token sin access_token");
+        }
+        return String.valueOf(token);
+    }
+
+    private byte[] construirMensajeMime(RecetaEmitida receta, String correo, String viewerUrl, byte[] qrPng) throws Exception {
+        MimeMessage message = new MimeMessage(Session.getInstance(new Properties()));
+        MimeMessageHelper helper = new MimeMessageHelper(message, true, "UTF-8");
+        helper.setFrom(mailFrom);
+        helper.setTo(correo);
+        helper.setSubject(asuntoCorreo(receta));
+        helper.setText(htmlCorreo(receta, viewerUrl), true);
+        helper.addInline("qrHydra", new ByteArrayResource(qrPng), "image/png");
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        message.writeTo(out);
+        return out.toByteArray();
     }
 
     private boolean enviarCorreoApi(RecetaEmitida receta, String correo, String viewerUrl, byte[] qrPng) {
