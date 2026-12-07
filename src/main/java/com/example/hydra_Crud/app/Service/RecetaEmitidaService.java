@@ -30,7 +30,9 @@ import org.springframework.mail.javamail.MimeMessageHelper;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.example.hydra_Crud.app.Entity.Paciente;
 import com.example.hydra_Crud.app.Entity.RecetaEmitida;
+import com.example.hydra_Crud.app.Repository.PacienteRepository;
 import com.example.hydra_Crud.app.Repository.RecetaEmitidaRepository;
 import com.example.hydra_Crud.app.Utils.HashUtils;
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -78,6 +80,7 @@ public class RecetaEmitidaService {
     public static final String RECHAZADO = "RECHAZADO";
 
     private final RecetaEmitidaRepository repository;
+    private final PacienteRepository pacienteRepository;
     private final JdbcTemplate jdbcTemplate;
     private final ObjectProvider<JavaMailSender> mailSenderProvider;
 
@@ -104,11 +107,14 @@ public class RecetaEmitidaService {
     @Value("${spring.mail.properties.mail.smtp.auth:true}") private boolean mailAuth;
     @Value("${spring.mail.properties.mail.smtp.ssl.enable:false}") private boolean mailSsl;
     @Value("${spring.mail.properties.mail.smtp.starttls.enable:true}") private boolean mailStarttls;
+    @Value("${app.security.base-url:https://hydra-arm-security.onrender.com/api/user}") private String securityBaseUrl;
 
     public RecetaEmitidaService(RecetaEmitidaRepository repository,
+                                PacienteRepository pacienteRepository,
                                 JdbcTemplate jdbcTemplate,
                                 ObjectProvider<JavaMailSender> mailSenderProvider) {
         this.repository = repository;
+        this.pacienteRepository = pacienteRepository;
         this.jdbcTemplate = jdbcTemplate;
         this.mailSenderProvider = mailSenderProvider;
     }
@@ -176,7 +182,7 @@ public class RecetaEmitidaService {
         receta.setPacienteRunHash(runHash);
         receta.setPacienteNombre(req.pacienteNombre.trim());
         receta.setMedicoNombre(req.medicoNombre == null ? null : req.medicoNombre.trim());
-        receta.setEmailPaciente(req.email == null ? null : req.email.trim());
+        receta.setEmailPaciente(resolverEmailPaciente(req.email == null ? null : req.email.trim(), runHash));
         receta.setMedicamentos(medsJson);
         receta.setIndicaciones(req.indicaciones == null ? null : req.indicaciones.trim());
         receta.setEstado(PENDIENTE);
@@ -313,25 +319,31 @@ public class RecetaEmitidaService {
             }
         }
 
-        RecetaEmitida guardada = repository.save(receta);
         boolean emailEnviado = false;
         if (APROBADO.equals(estado)) {
-            emailEnviado = enviarCorreo(guardada, guardada.getEmailPaciente(), viewerUrl, qrPng);
+            String emailDestino = resolverEmailPaciente(receta.getEmailPaciente(), receta.getPacienteRunHash());
+            if (emailValido(emailDestino) && !emailDestino.equals(receta.getEmailPaciente())) {
+                receta.setEmailPaciente(emailDestino);
+            }
+            RecetaEmitida guardada = repository.save(receta);
+            emailEnviado = enviarCorreo(guardada, emailDestino, viewerUrl, qrPng);
             if (emailEnviado) {
                 guardada.setEmailEnviado(true);
                 guardada = repository.save(guardada);
             }
-        }
-
-        Map<String, Object> dto = toDto(guardada, true);
-        if (APROBADO.equals(estado)) {
+            Map<String, Object> dto = toDto(guardada, true);
             dto.put("mensaje", emailEnviado
                     ? "Receta aprobada y QR enviado al correo del paciente."
                     : "Receta aprobada. No se pudo enviar el correo (revise la configuracion de correo).");
-        } else {
-            dto.put("mensaje", mensajeEstado(estado));
+            dto.put("emailEnviado", emailEnviado || guardada.isEmailEnviado());
+            return dto;
         }
-        dto.put("emailEnviado", emailEnviado || guardada.isEmailEnviado());
+
+        RecetaEmitida guardada = repository.save(receta);
+
+        Map<String, Object> dto = toDto(guardada, true);
+        dto.put("mensaje", mensajeEstado(estado));
+        dto.put("emailEnviado", guardada.isEmailEnviado());
         return dto;
     }
 
@@ -555,12 +567,12 @@ public class RecetaEmitidaService {
     }
 
     private boolean enviarCorreo(RecetaEmitida receta, String email, String viewerUrl, byte[] qrPng) {
-        String correo = email == null ? "" : email.trim();
-        if (correo.isEmpty()) {
+        String correo = normalizarCorreo(email);
+        if (correo == null) {
             log.warn("Correo de paciente ausente; no se envia el QR de la receta");
             return false;
         }
-        if (!correo.matches("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$")) {
+        if (!emailValido(correo)) {
             log.warn("Correo de paciente con formato invalido; no se envia el QR de la receta");
             return false;
         }
@@ -766,6 +778,66 @@ public class RecetaEmitidaService {
             return "";
         }
         return texto.length() > 500 ? texto.substring(0, 500) : texto;
+    }
+
+    private String normalizarCorreo(String valor) {
+        if (valor == null) return null;
+        String limpio = valor.trim();
+        if (limpio.isEmpty() || "null".equalsIgnoreCase(limpio)) return null;
+        return limpio;
+    }
+
+    private boolean emailValido(String valor) {
+        String correo = normalizarCorreo(valor);
+        return correo != null && correo.matches("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$");
+    }
+
+    private String resolverEmailPaciente(String emailActual, String pacienteRunHash) {
+        String directo = normalizarCorreo(emailActual);
+        if (emailValido(directo)) return directo;
+        if (pacienteRunHash == null || pacienteRunHash.isBlank()) return null;
+        try {
+            for (Paciente paciente : pacienteRepository.findAll()) {
+                String runDescifrado = descifrarDato(paciente.getRunP());
+                runDescifrado = normalizarCorreo(runDescifrado);
+                if (runDescifrado == null || runDescifrado.startsWith("Error")) continue;
+                String hash = HashUtils.HASHEO(runDescifrado);
+                if (!pacienteRunHash.equalsIgnoreCase(hash)) continue;
+                String correo = descifrarDato(paciente.getCorreo());
+                correo = normalizarCorreo(correo);
+                if (correo == null || correo.startsWith("Error") || "Sin registro".equalsIgnoreCase(correo)) return null;
+                return emailValido(correo) ? correo : null;
+            }
+        } catch (Exception e) {
+            log.warn("No se pudo resolver correo del paciente desde BD: {}", e.getMessage());
+        }
+        return null;
+    }
+
+    private String descifrarDato(String valor) {
+        String limpio = normalizarCorreo(valor);
+        if (limpio == null) return null;
+        if (limpio.length() < 15) return limpio;
+        String base = securityBaseUrl == null ? "" : securityBaseUrl.trim();
+        if (base.endsWith("/")) base = base.substring(0, base.length() - 1);
+        String url = base + "/cripto/decrypt?codigo=" + URLEncoder.encode(limpio, StandardCharsets.UTF_8);
+        try {
+            HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
+            HttpRequest request = HttpRequest.newBuilder(URI.create(url))
+                    .timeout(Duration.ofSeconds(15))
+                    .GET()
+                    .build();
+            HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            if (response.statusCode() >= 200 && response.statusCode() < 300) {
+                String body = normalizarCorreo(response.body());
+                return body == null ? null : body;
+            }
+            log.warn("No se pudo descifrar dato para correo paciente: HTTP {}", response.statusCode());
+            return null;
+        } catch (Exception e) {
+            log.warn("No se pudo descifrar dato para correo paciente: {}", e.getMessage());
+            return null;
+        }
     }
 
     // ── DTOs ─────────────────────────────────────────────────────────────
