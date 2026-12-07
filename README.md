@@ -13,10 +13,6 @@ API REST CRUD para el proyecto Hydra. Spring Boot 4.0.4 con Java 17, JPA y Postg
 ## Pagos y webhook PayPal (Render)
 
 - `GET /api/pagos/config` — configuración pública de pasarelas
-- `POST /api/suscripciones/webpay/iniciar` — inicia inscripción Oneclick Mall (requiere `email`)
-- `POST /api/suscripciones/webpay/finalizar` — confirma inscripción (≤60 s) y cobra el primer período
-- `POST /api/suscripciones/webpay/{id}/cobrar` — reintenta/cobra un período para el dueño
-- `POST /api/admin/suscripciones/{id}/cobrar` — reintento manual admin (Webpay)
 - `POST /api/paypal/webhook` — webhook de PayPal (público; verifica firma e idempotencia)
 - `GET /api/paypal/webhook` — salud/estado sin secretos (`webhookConfigured`, `paypalEnabled`, `environment`)
 

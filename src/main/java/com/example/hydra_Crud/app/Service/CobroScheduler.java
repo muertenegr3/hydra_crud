@@ -17,40 +17,17 @@ public class CobroScheduler {
     private static final Logger log = LoggerFactory.getLogger(CobroScheduler.class);
 
     private final SuscripcionRepository suscripcionRepository;
-    private final WebpayService webpayService;
     private final PayPalService paypalService;
 
     public CobroScheduler(SuscripcionRepository suscripcionRepository,
-            WebpayService webpayService, PayPalService paypalService) {
+            PayPalService paypalService) {
         this.suscripcionRepository = suscripcionRepository;
-        this.webpayService = webpayService;
         this.paypalService = paypalService;
     }
 
     @Scheduled(cron = "0 0 8 * * *", zone = "America/Santiago")
     public void procesarCobrosDiarios() {
         LocalDate hoy = LocalDate.now();
-        procesarWebpay(hoy);
-        procesarPaypal(hoy);
-    }
-
-    private void procesarWebpay(LocalDate hoy) {
-        for (Suscripcion suscripcion : candidatas(hoy)) {
-            if (!"WEBPAY".equals(suscripcion.getGateway())
-                    || !"ACTIVA".equals(suscripcion.getInscripcionEstado())
-                    || estaVacio(suscripcion.getTbkUser())) {
-                continue;
-            }
-            try {
-                webpayService.cobrarPeriodoProgramado(suscripcion);
-            } catch (RuntimeException e) {
-                log.warn("CobroScheduler: error cobrando la suscripcion Webpay {}: {}",
-                        suscripcion.getIdSuscripcion(), e.getMessage());
-            }
-        }
-    }
-
-    private void procesarPaypal(LocalDate hoy) {
         for (Suscripcion suscripcion : candidatas(hoy)) {
             if (!"PAYPAL".equals(suscripcion.getGateway())
                     || estaVacio(suscripcion.getPaypalSubscriptionId())) {

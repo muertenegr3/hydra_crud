@@ -21,16 +21,13 @@ public class PagoConfigController {
             @Value("${app.paypal.client-id:}") String paypalClientId,
             @Value("${app.paypal.client-secret:}") String paypalClientSecret,
             @Value("${app.paypal.currency:USD}") String paypalCurrency,
-            @Value("${app.paypal.env:sandbox}") String paypalEnv,
-            @Value("${app.webpay.env:integration}") String webpayEnv,
-            @Value("${app.webpay.mall-commerce-code:}") String webpayMallCode) {
+            @Value("${app.paypal.env:sandbox}") String paypalEnv) {
         this.paypalClientId = paypalClientId;
         this.paypalCurrency = paypalCurrency;
         this.paypalEnv = paypalEnv;
         this.paypalEnabled = paypalClientId != null && !paypalClientId.isBlank()
                 && paypalClientSecret != null && !paypalClientSecret.isBlank();
-        this.webpayEnabled = (webpayMallCode != null && !webpayMallCode.isBlank())
-                || "integration".equalsIgnoreCase(webpayEnv);
+        this.webpayEnabled = false;
     }
 
     @GetMapping("/config")
