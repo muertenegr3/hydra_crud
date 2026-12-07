@@ -53,6 +53,7 @@ public class WebpayService {
     private final MetodoPagoRepository metodoPagoRepository;
     private final EstadoPagoRepository estadoPagoRepository;
     private final FamiliarPacienteRepository familiarPacienteRepository;
+    private final PagoNotificacionService pagoNotificacionService;
     private final String webBaseUrl;
 
     public WebpayService(
@@ -65,6 +66,7 @@ public class WebpayService {
             MetodoPagoRepository metodoPagoRepository,
             EstadoPagoRepository estadoPagoRepository,
             FamiliarPacienteRepository familiarPacienteRepository,
+            PagoNotificacionService pagoNotificacionService,
             @Value("${app.web-base-url}") String webBaseUrl) {
         this.webpayClient = webpayClient;
         this.paypalClient = paypalClient;
@@ -75,6 +77,7 @@ public class WebpayService {
         this.metodoPagoRepository = metodoPagoRepository;
         this.estadoPagoRepository = estadoPagoRepository;
         this.familiarPacienteRepository = familiarPacienteRepository;
+        this.pagoNotificacionService = pagoNotificacionService;
         this.webBaseUrl = webBaseUrl;
     }
 
@@ -187,6 +190,58 @@ public class WebpayService {
         return respuesta(suscripcion, resultado.pago(), null, resultado.mensaje());
     }
 
+    public void cobrarPeriodoProgramado(Suscripcion suscripcion) {
+        if (suscripcion == null) {
+            return;
+        }
+        if (!webpayClient.habilitado()) {
+            log.warn("Webpay no configurado; se omite el cobro programado de la suscripcion {}",
+                    suscripcion.getIdSuscripcion());
+            return;
+        }
+        CobroResultado resultado;
+        try {
+            resultado = cobrarPeriodo(suscripcion);
+        } catch (WebpayApiException e) {
+            log.warn("Webpay: error en el cobro programado de la suscripcion {}: {}",
+                    suscripcion.getIdSuscripcion(), e.getMessage());
+            return;
+        }
+        if (!resultado.aprobado()) {
+            int intentos = suscripcion.getIntentosFallidos() == null ? 0 : suscripcion.getIntentosFallidos();
+            if (intentos < 3) {
+                suscripcion.setEstado("ACTIVA");
+                suscripcionRepository.save(suscripcion);
+            }
+        }
+        notificarResultado(suscripcion, resultado.aprobado());
+    }
+
+    public SuscripcionResponse cobrarAdministrativo(Integer idSuscripcion) {
+        if (!webpayClient.habilitado()) {
+            throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE,
+                    "Webpay no esta configurado en el servidor.");
+        }
+        Suscripcion suscripcion = cargarSuscripcion(idSuscripcion);
+        validarListaParaCobrar(suscripcion);
+        CobroResultado resultado = cobrarPeriodo(suscripcion);
+        notificarResultado(suscripcion, resultado.aprobado());
+        return aSuscripcionResponse(suscripcion);
+    }
+
+    private void notificarResultado(Suscripcion suscripcion, boolean aprobado) {
+        if (aprobado) {
+            pagoNotificacionService.cobroAprobado(suscripcion);
+            return;
+        }
+        int intentos = suscripcion.getIntentosFallidos() == null ? 0 : suscripcion.getIntentosFallidos();
+        if (intentos >= 3) {
+            pagoNotificacionService.suspendida(suscripcion);
+        } else {
+            pagoNotificacionService.cobroFallido(suscripcion);
+        }
+    }
+
     public SuscripcionResponse obtenerSuscripcionResponse(AuthUser usuario, Integer idSuscripcion) {
         Suscripcion suscripcion = cargarPropia(usuario, idSuscripcion, null);
         return aSuscripcionResponse(suscripcion);
@@ -293,10 +348,15 @@ public class WebpayService {
             suscripcion.setProximoCobro(sumarCiclo(LocalDate.now(), suscripcion.getCiclo()));
             suscripcion.setIntentosFallidos(0);
         } else {
-            suscripcion.setEstado("PENDIENTE");
-            int intentos = suscripcion.getIntentosFallidos() == null ? 0 : suscripcion.getIntentosFallidos();
-            suscripcion.setIntentosFallidos(intentos + 1);
-            suscripcion.setProximoCobro(LocalDate.now());
+            int intentos = (suscripcion.getIntentosFallidos() == null ? 0 : suscripcion.getIntentosFallidos()) + 1;
+            suscripcion.setIntentosFallidos(intentos);
+            if (intentos >= 3) {
+                suscripcion.setEstado("SUSPENDIDA");
+                suscripcion.setProximoCobro(null);
+            } else {
+                suscripcion.setEstado("PENDIENTE");
+                suscripcion.setProximoCobro(LocalDate.now().plusDays(intentos == 1 ? 2 : 3));
+            }
         }
         suscripcionRepository.save(suscripcion);
 

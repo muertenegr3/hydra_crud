@@ -208,6 +208,20 @@ public class PayPalService {
     }
 
     @Transactional
+    public void sincronizarSuscripcionSistema(Integer idSuscripcion) {
+        if (idSuscripcion == null) {
+            return;
+        }
+        Suscripcion suscripcion = suscripcionRepository.findById(idSuscripcion).orElse(null);
+        if (suscripcion == null || estaVacio(suscripcion.getPaypalSubscriptionId())) {
+            return;
+        }
+        JsonNode respuesta = paypalClient.obtenerSuscripcion(suscripcion.getPaypalSubscriptionId());
+        aplicarEstadoPayPal(suscripcion, respuesta);
+        suscripcionRepository.save(suscripcion);
+    }
+
+    @Transactional
     public SuscripcionResponse cancelarSuscripcion(AuthUser usuario, Integer id) {
         Suscripcion suscripcion = buscarSuscripcionPropia(usuario, id);
         if ("CANCELADA".equals(suscripcion.getEstado())) {
