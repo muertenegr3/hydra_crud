@@ -17,4 +17,13 @@ public interface PagoRepository extends JpaRepository<Pago, Integer> {
     Optional<Pago> findFirstByReferencia(String referencia);
 
     boolean existsByReferencia(String referencia);
+
+    List<Pago> findAllByOrderByCreadoEnDesc();
+
+    List<Pago> findByGatewayIgnoreCaseOrderByCreadoEnDesc(String gateway);
+
+    List<Pago> findByEstadoPagoIdEstadoOrderByCreadoEnDesc(Integer estadoPagoIdEstado);
+
+    List<Pago> findByGatewayIgnoreCaseAndEstadoPagoIdEstadoOrderByCreadoEnDesc(
+            String gateway, Integer estadoPagoIdEstado);
 }

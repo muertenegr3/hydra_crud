@@ -23,4 +23,12 @@ public interface SuscripcionRepository extends JpaRepository<Suscripcion, Intege
     boolean existsByPacienteRunPAndEstadoIn(String pacienteRunP, Collection<String> estados);
 
     Optional<Suscripcion> findByPaypalSubscriptionId(String paypalSubscriptionId);
+
+    List<Suscripcion> findAllByOrderByCreadoEnDesc();
+
+    List<Suscripcion> findByGatewayIgnoreCaseOrderByCreadoEnDesc(String gateway);
+
+    List<Suscripcion> findByEstadoOrderByCreadoEnDesc(String estado);
+
+    List<Suscripcion> findByGatewayIgnoreCaseAndEstadoOrderByCreadoEnDesc(String gateway, String estado);
 }
