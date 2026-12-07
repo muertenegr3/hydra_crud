@@ -22,6 +22,12 @@ public class GlobalExceptionHandler {
                 .body(cuerpo("No se pudo completar la operacion con PayPal. Intenta nuevamente."));
     }
 
+    @ExceptionHandler(WebpayApiException.class)
+    public ResponseEntity<Map<String, Object>> manejarWebpay(WebpayApiException ex) {
+        return ResponseEntity.status(HttpStatus.BAD_GATEWAY)
+                .body(cuerpo("No se pudo completar la operacion con Webpay. Intenta nuevamente."));
+    }
+
     private Map<String, Object> cuerpo(String mensaje) {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("error", mensaje);
