@@ -29,6 +29,9 @@ public class Siniestro {
     @Column(name = "descripcion", nullable = false, columnDefinition = "TEXT")
     private String descripcion;
 
+    @Column(name = "observaciones", columnDefinition = "TEXT")
+    private String observaciones;
+
     @Column(name = "estado", length = 20, nullable = false)
     private String estado = "INGRESADO";
 
@@ -85,6 +88,9 @@ public class Siniestro {
 
     public String getDescripcion() { return descripcion; }
     public void setDescripcion(String descripcion) { this.descripcion = descripcion; }
+
+    public String getObservaciones() { return observaciones; }
+    public void setObservaciones(String observaciones) { this.observaciones = observaciones; }
 
     public String getEstado() { return estado; }
     public void setEstado(String estado) {

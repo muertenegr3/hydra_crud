@@ -12,4 +12,6 @@ public interface SiniestroRepository extends JpaRepository<Siniestro, Integer> {
     List<Siniestro> findByPacienteRunPOrderByCreadoEnDesc(String pacienteRunP);
 
     List<Siniestro> findByEstadoOrderByCreadoEnAsc(String estado);
+
+    List<Siniestro> findAllByOrderByCreadoEnDesc();
 }
