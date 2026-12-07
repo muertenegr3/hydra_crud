@@ -410,11 +410,17 @@ public class PayPalService {
         String tipo = evento.path("event_type").asText("");
         JsonNode recurso = evento.path("resource");
         switch (tipo) {
-            case "BILLING.SUBSCRIPTION.ACTIVATED" -> actualizarEstadoSuscripcion(recurso, "ACTIVA");
+            case "BILLING.SUBSCRIPTION.CREATED", "BILLING.SUBSCRIPTION.UPDATED" ->
+                    sincronizarSuscripcionDesdeRecurso(recurso, false);
+            case "BILLING.SUBSCRIPTION.ACTIVATED", "BILLING.SUBSCRIPTION.RE-ACTIVATED" ->
+                    actualizarEstadoSuscripcion(recurso, "ACTIVA");
             case "BILLING.SUBSCRIPTION.SUSPENDED" -> actualizarEstadoSuscripcion(recurso, "SUSPENDIDA");
             case "BILLING.SUBSCRIPTION.CANCELLED" -> actualizarEstadoSuscripcion(recurso, "CANCELADA");
             case "BILLING.SUBSCRIPTION.EXPIRED" -> actualizarEstadoSuscripcion(recurso, "VENCIDA");
+            case "BILLING.SUBSCRIPTION.PAYMENT.FAILED" -> sincronizarSuscripcionDesdeRecurso(recurso, true);
             case "PAYMENT.SALE.COMPLETED" -> registrarPagoRecurrente(recurso);
+            case "PAYMENT.SALE.DENIED" -> sincronizarSuscripcionDesdeRecurso(recurso, true);
+            case "PAYMENT.SALE.PENDING" -> sincronizarSuscripcionDesdeRecurso(recurso, false);
             case "PAYMENT.SALE.REFUNDED", "PAYMENT.SALE.REVERSED" -> registrarReembolso(recurso);
             default -> log.debug("Evento PayPal sin accion: {}", tipo);
         }
@@ -486,6 +492,35 @@ public class PayPalService {
             pago.setEstadoPagoIdEstado(idEstado("REEMBOLSADO"));
             pagoRepository.save(pago);
         });
+    }
+
+    private void sincronizarSuscripcionDesdeRecurso(JsonNode recurso, boolean falloPago) {
+        Suscripcion suscripcion = buscarSuscripcion(recurso);
+        if (suscripcion == null) {
+            log.warn("Webhook PayPal: suscripcion no encontrada para sincronizar recurso {}",
+                    recurso.path("id").asText());
+            return;
+        }
+        if (estaVacio(suscripcion.getPaypalSubscriptionId())) {
+            String id = recurso.path("id").asText(null);
+            if (!estaVacio(id) && id.startsWith("I-")) {
+                suscripcion.setPaypalSubscriptionId(id);
+            }
+        }
+        if (!estaVacio(suscripcion.getPaypalSubscriptionId())) {
+            try {
+                JsonNode actual = paypalClient.obtenerSuscripcion(suscripcion.getPaypalSubscriptionId());
+                aplicarEstadoPayPal(suscripcion, actual);
+            } catch (PayPalApiException e) {
+                log.warn("Webhook PayPal: no se pudo sincronizar la suscripcion {}: {}",
+                        suscripcion.getPaypalSubscriptionId(), e.getMessage());
+            }
+        }
+        if (falloPago) {
+            int intentos = suscripcion.getIntentosFallidos() == null ? 0 : suscripcion.getIntentosFallidos();
+            suscripcion.setIntentosFallidos(intentos + 1);
+        }
+        suscripcionRepository.save(suscripcion);
     }
 
     private Suscripcion buscarSuscripcion(JsonNode recurso) {
