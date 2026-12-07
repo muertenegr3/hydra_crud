@@ -10,6 +10,22 @@ API REST CRUD para el proyecto Hydra. Spring Boot 4.0.4 con Java 17, JPA y Postg
 - `/api/roles` — GET/POST roles
 - `/api/bpm` — datos BPM
 
+## Pagos y webhook PayPal (Render)
+
+- `GET /api/pagos/config` — configuración pública de pasarelas
+- `POST /api/paypal/webhook` — webhook de PayPal (público; verifica firma e idempotencia)
+- `GET /api/paypal/webhook` — salud/estado sin secretos (`webhookConfigured`, `paypalEnabled`, `environment`)
+
+URL para el Dashboard de PayPal:
+
+```text
+https://hydra-crud.onrender.com/api/paypal/webhook
+```
+
+Variables de entorno en Render (solo nombres; los valores van en el Dashboard): `PAYPAL_ENV`, `PAYPAL_CLIENT_ID`, `PAYPAL_CLIENT_SECRET`, `PAYPAL_WEBHOOK_ID`, `PAYPAL_CURRENCY=USD`, `JWT_SECRET`, `SPRING_DATASOURCE_URL`, `SPRING_DATASOURCE_USERNAME`, `SPRING_DATASOURCE_PASSWORD`.
+
+Eventos a suscribir: `BILLING.SUBSCRIPTION.ACTIVATED`, `BILLING.SUBSCRIPTION.SUSPENDED`, `BILLING.SUBSCRIPTION.CANCELLED`, `BILLING.SUBSCRIPTION.EXPIRED`, `PAYMENT.SALE.COMPLETED`, `PAYMENT.SALE.REFUNDED`, `PAYMENT.SALE.REVERSED`.
+
 ## Ejecución
 
 ```bash

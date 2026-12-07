@@ -61,3 +61,26 @@ spring.mail.properties.mail.smtp.starttls.required=${MAIL_STARTTLS_REQUIRED:fals
 spring.mail.properties.mail.smtp.connectiontimeout=10000
 spring.mail.properties.mail.smtp.timeout=10000
 spring.mail.properties.mail.smtp.writetimeout=10000
+
+# Seguridad/cripto (para resolver correo paciente al aprobar receta)
+app.security.base-url=${APP_SECURITY_BASE_URL:https://hydra-arm-security.onrender.com/api/user}
+
+# ==========================================
+# JWT: mismo JWT_SECRET que hydra_arm_security
+# ==========================================
+jwt.secret=${JWT_SECRET}
+jwt.access-expiration-ms=${JWT_ACCESS_EXPIRATION_MS:3600000}
+
+# ==========================================
+# PAGOS: PAYPAL (USD) Y WEBPAY ONECLICK (CLP)
+# Los secretos NUNCA se exponen al frontend.
+# ==========================================
+app.paypal.env=${PAYPAL_ENV:sandbox}
+app.paypal.client-id=${PAYPAL_CLIENT_ID:}
+app.paypal.client-secret=${PAYPAL_CLIENT_SECRET:}
+app.paypal.webhook-id=${PAYPAL_WEBHOOK_ID:}
+app.paypal.currency=${PAYPAL_CURRENCY:USD}
+app.webpay.env=${TBK_ENV:integration}
+app.webpay.mall-commerce-code=${TBK_MALL_COMMERCE_CODE:}
+app.webpay.store-commerce-code=${TBK_STORE_COMMERCE_CODE:}
+app.webpay.api-key=${TBK_API_KEY:}

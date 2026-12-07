@@ -1,56 +1,45 @@
 package com.example.hydra_Crud.app.Controller;
 
-import java.util.List;
-
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.http.ResponseEntity;
+import com.example.hydra_Crud.Config.AuthUser;
+import com.example.hydra_Crud.app.Dto.CrearOrdenRequest;
+import com.example.hydra_Crud.app.Dto.CrearOrdenResponse;
+import com.example.hydra_Crud.app.Dto.PagoResponse;
+import com.example.hydra_Crud.app.Service.PayPalService;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
-import com.example.hydra_Crud.app.Entity.Pago;
-import com.example.hydra_Crud.app.Repository.PagoRepository;
+import java.util.List;
 
 @RestController
 @RequestMapping("/api/pagos")
 @CrossOrigin("*")
 public class PagoController {
 
-    @Autowired
-    private PagoRepository repository;
+    private final PayPalService paypalService;
 
-    @GetMapping
-    public List<Pago> obtenerTodos() {
-        return repository.findAll();
+    public PagoController(PayPalService paypalService) {
+        this.paypalService = paypalService;
     }
 
-    @GetMapping("/{id}")
-    public ResponseEntity<Pago> obtenerPorId(@PathVariable Integer id) {
-        return repository.findById(id)
-                .map(ResponseEntity::ok)
-                .orElse(ResponseEntity.notFound().build());
+    @PostMapping("/orden")
+    public CrearOrdenResponse crearOrden(
+            @AuthenticationPrincipal AuthUser usuario,
+            @RequestBody CrearOrdenRequest request) {
+        return paypalService.crearOrden(usuario, request);
     }
 
-    @PostMapping
-    public ResponseEntity<Pago> guardar(@RequestBody Pago entity) {
-        Pago nuevo = repository.save(entity);
-        return ResponseEntity.status(201).body(nuevo);
+    @PostMapping("/orden/{orderId}/capturar")
+    public PagoResponse capturarOrden(
+            @AuthenticationPrincipal AuthUser usuario,
+            @PathVariable String orderId,
+            @RequestParam(required = false) String pacienteRunP) {
+        return paypalService.capturarOrden(usuario, orderId, pacienteRunP);
     }
 
-    @PutMapping("/{id}")
-    public ResponseEntity<Pago> actualizar(@PathVariable Integer id, @RequestBody Pago entity) {
-        return repository.findById(id)
-                .map(p -> {
-                    entity.setIdPago(id);
-                    return ResponseEntity.ok(repository.save(entity));
-                })
-                .orElse(ResponseEntity.notFound().build());
-    }
-
-    @DeleteMapping("/{id}")
-    public ResponseEntity<Void> eliminar(@PathVariable Integer id) {
-        if (!repository.existsById(id)) {
-            return ResponseEntity.notFound().build();
-        }
-        repository.deleteById(id);
-        return ResponseEntity.noContent().build();
+    @GetMapping("/mios")
+    public List<PagoResponse> pagosMios(
+            @AuthenticationPrincipal AuthUser usuario,
+            @RequestParam(required = false) String pacienteRunP) {
+        return paypalService.listarPagosMios(usuario, pacienteRunP);
     }
 }

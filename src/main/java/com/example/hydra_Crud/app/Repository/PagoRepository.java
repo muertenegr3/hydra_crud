@@ -4,6 +4,17 @@ import com.example.hydra_Crud.app.Entity.Pago;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.rest.core.annotation.RepositoryRestResource;
 
-@RepositoryRestResource(path = "pagos")
+import java.util.List;
+import java.util.Optional;
+
+@RepositoryRestResource(exported = false)
 public interface PagoRepository extends JpaRepository<Pago, Integer> {
+
+    List<Pago> findByPacienteRunPOrderByCreadoEnDesc(String pacienteRunP);
+
+    Optional<Pago> findFirstByPaypalOrderId(String paypalOrderId);
+
+    Optional<Pago> findFirstByReferencia(String referencia);
+
+    boolean existsByReferencia(String referencia);
 }

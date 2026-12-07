@@ -86,6 +86,25 @@
 			<artifactId>jackson-databind</artifactId>
 		</dependency>
 
+		<!-- JWT: valida los tokens HS256 emitidos por hydra_arm_security -->
+		<dependency>
+			<groupId>io.jsonwebtoken</groupId>
+			<artifactId>jjwt-api</artifactId>
+			<version>0.12.5</version>
+		</dependency>
+		<dependency>
+			<groupId>io.jsonwebtoken</groupId>
+			<artifactId>jjwt-impl</artifactId>
+			<version>0.12.5</version>
+			<scope>runtime</scope>
+		</dependency>
+		<dependency>
+			<groupId>io.jsonwebtoken</groupId>
+			<artifactId>jjwt-jackson</artifactId>
+			<version>0.12.5</version>
+			<scope>runtime</scope>
+		</dependency>
+
 		<!-- Recetas: PDF, QR y envio por correo -->
 		<dependency>
 			<groupId>org.springframework.boot</groupId>
